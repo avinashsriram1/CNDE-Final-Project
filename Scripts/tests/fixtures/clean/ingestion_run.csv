@@ -1,0 +1,4 @@
+run_id,source,snapshot_date,file_uri,file_hash,row_count,started_at,finished_at,status
+202611242315041,afdc_stations,2026-11-24,gs://cnde-ev-raw-group3/raw/2026-11-24/afdc_stations/stations.json.gz,0580288de7c66754260a186a7ca88ad4e48c31eb3c4a64e71cc04c12d32f5e13,91776,2026-11-24T23:15:04+00:00,2026-11-24T23:16:44.900000+00:00,success
+202611242315042,eia_prices,2026-11-24,gs://cnde-ev-raw-group3/raw/2026-11-24/eia_prices/retail_sales.json.gz,e266e4524f11cddd240999c27456b74bc7bf66bea66dd2fcb7bf044e75bff3c5,19158,2026-11-24T23:16:44.900000+00:00,2026-11-24T23:16:51.300000+00:00,success
+202611242315043,afdc_registrations,2026-11-24,gs://cnde-ev-raw-group3/raw/2026-11-24/afdc_registrations/registrations.csv,d8115d5728163371fc6365e5234648d2c519d75640772d1afdad1f83c2e4fc19,520,2026-11-24T23:16:51.300000+00:00,2026-11-24T23:17:05+00:00,success

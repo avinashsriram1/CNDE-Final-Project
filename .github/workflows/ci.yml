@@ -40,5 +40,55 @@ jobs:
       - name: Tests
         run: pytest
 
-  # W1-8 (Part D, due 11/25) adds: Postgres service container -> apply DDL ->
-  # load fixtures -> SQL assertions, plus a docker build of the pipeline image.
+  # Part B2 (T1-5): the same SQL that loads Cloud SQL, run on the committed fixtures in a
+  # throwaway mysql:8.4. Never connects to Cloud SQL. Red if the schema, the load or an
+  # error-level assertion breaks, and test_oltp_load.py proves broken fixtures fail.
+  oltp-load:
+    name: oltp-load
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci-throwaway   # container exists only for this job
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci-throwaway --silent"
+          --health-interval=5s --health-timeout=5s --health-retries=30
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: "3306"
+      DB_USER: root
+      DB_PASSWORD: ci-throwaway
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install
+        run: pip install -r requirements-dev.txt
+
+      # Service containers can't take mysqld arguments, so turn LOCAL INFILE on as root.
+      - name: Enable LOCAL INFILE
+        run: |
+          MYSQL_PWD="$DB_PASSWORD" mysql --protocol=TCP -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" \
+            -e "SET GLOBAL local_infile = 1; SELECT VERSION(), @@GLOBAL.local_infile;"
+
+      - name: Load fixtures (01 -> 02 -> LOAD DATA -> 03 -> 04)
+        run: bash Scripts/load/load_local.sh Scripts/tests/fixtures/clean
+
+      - name: Reconciliation query runs
+        run: |
+          MYSQL_PWD="$DB_PASSWORD" mysql --protocol=TCP -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" \
+            --table < Scripts/sql/07_reconciliation.sql | head -8
+
+      - name: Broken fixtures must fail
+        run: pytest Scripts/tests/test_oltp_load.py -v
+
+  # Part D adds a docker build of the pipeline image here.

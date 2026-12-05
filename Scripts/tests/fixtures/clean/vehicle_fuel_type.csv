@@ -1,0 +1,13 @@
+fuel_type_id,fuel_name,is_plug_in
+1,Electric (EV),True
+2,Plug-in hybrid (PHEV),True
+3,Hybrid (HEV),False
+4,Biodiesel,False
+5,Ethanol/Flex (E85),False
+6,Compressed natural gas (CNG),False
+7,Propane,False
+8,Hydrogen,False
+9,Methanol,False
+10,Gasoline,False
+11,Diesel,False
+12,Unknown,False

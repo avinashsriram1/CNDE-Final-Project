@@ -1,0 +1,4 @@
+level_code,description,counts_as_public_supply
+L1,Level 1,False
+L2,Level 2,True
+DCFC,DC fast,True

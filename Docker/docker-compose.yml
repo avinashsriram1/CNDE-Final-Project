@@ -1,0 +1,26 @@
+# Local stack. Part D owns this file; Part B2 (T1-4) added the mysql service.
+#
+# From the repo root on a fresh clone:
+#   cp Docker/.env.example Docker/.env      # then set DB_HOST=127.0.0.1, DB_PORT=3306,
+#                                           # DB_USER=root and a DB_PASSWORD of your choice
+#   docker compose -f Docker/docker-compose.yml up -d --wait mysql
+#   set -a; . Docker/.env; set +a
+#   bash Scripts/load/load_local.sh Scripts/tests/fixtures/clean
+#   docker compose -f Docker/docker-compose.yml down       # stop when done ($0 target)
+#
+# Compose reads Docker/.env automatically (it sits next to this file).
+
+services:
+  mysql:
+    image: mysql:8.4
+    # load_local.sh uses LOAD DATA LOCAL INFILE, which MySQL 8.4 disables by default.
+    command: ["--local-infile=1"]
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in Docker/.env}
+    ports:
+      - "${DB_PORT:-3306}:3306"
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30

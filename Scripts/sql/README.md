@@ -14,6 +14,8 @@ mode with GTID enforcement (Cloud SQL's settings), using CSVs produced by
 | `04_assertions.sql` | Integrity (error) and data-quality (warn) checks | After 03; also in CI |
 | `05_dml_demo.sql` | Transactional INSERT/UPDATE/UPSERT/DELETE CASCADE, ROLLBACK, opt-in constraint-error demos | After the load; demo transaction rolls back; only enable deliberate failures with team approval |
 | `06_analytics.sql` | Read-only Q1–Q5: LAG, RANK, cumulative SUM, PERCENT_RANK, GROUP BY and Gap Score v0 | On populated `ev_oltp`; export Top 10 for Part C reconciliation |
+| `07_reconciliation.sql` | Per-state counts for Part C's reconciliation (read-only) | Any time after 03; also in CI |
+| `../load/load_local.sh` | 01 → 02 → `LOAD DATA LOCAL` (same settings as the Cloud SQL import) → 03 → 04 on a CSV folder | Local `mysql:8.4` and CI, never Cloud SQL |
 
 ## Load the shared Cloud SQL database
 
@@ -44,3 +46,19 @@ Part B execution evidence is documented in [`Docs/validation_results.md`](../../
   in an integer context and returns NULL for valid dates.
 - **Not deleted on reload.** Upserts never remove rows that vanished from a newer
   snapshot; for a clean rebuild, run `01_ddl.sql` first.
+
+## Local and CI (no Cloud SQL)
+
+The same SQL runs on the committed fixtures (`Scripts/tests/fixtures/clean/`, built by
+`Scripts/tests/make_fixtures.py`) in a throwaway `mysql:8.4`:
+
+```bash
+cp Docker/.env.example Docker/.env   # DB_HOST=127.0.0.1, DB_PORT=3306, DB_USER=root, any DB_PASSWORD
+docker compose -f Docker/docker-compose.yml up -d --wait mysql
+set -a; . Docker/.env; set +a
+bash Scripts/load/load_local.sh Scripts/tests/fixtures/clean
+```
+
+CI's `oltp-load` job does the same on every PR, runs `07_reconciliation.sql`, and
+`Scripts/tests/test_oltp_load.py` checks that broken fixtures (swapped columns, unknown code,
+missing registrations, missing file) make the load fail.
