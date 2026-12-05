@@ -16,9 +16,11 @@ What is kept:
   * electricity prices for the last 12 months in the snapshot only
 
 Usage (Cloud Shell, from the repo root):
-  mkdir -p /tmp/snap && gcloud storage cp "gs://cnde-ev-raw-group3/clean/2026-11-26/*.csv" /tmp/snap/
+  mkdir -p /tmp/snap
+  gcloud storage cp "gs://cnde-ev-raw-group3/clean/2026-11-26/*.csv" /tmp/snap/
   python3 Scripts/tests/make_fixtures.py --src /tmp/snap
 """
+
 from __future__ import annotations
 
 import argparse
@@ -31,18 +33,41 @@ from pathlib import Path
 csv.field_size_limit(sys.maxsize)
 
 FILES = [
-    "access_type", "census_division", "charging_level", "connector_type",
-    "electricity_price", "energy_sector", "ev_network", "exclusion_log",
-    "federal_agency", "ingestion_run", "owner_type", "state", "station",
-    "station_connector", "station_port", "station_relation", "station_status",
-    "vehicle_fuel_type", "vehicle_registration",
+    "access_type",
+    "census_division",
+    "charging_level",
+    "connector_type",
+    "electricity_price",
+    "energy_sector",
+    "ev_network",
+    "exclusion_log",
+    "federal_agency",
+    "ingestion_run",
+    "owner_type",
+    "state",
+    "station",
+    "station_connector",
+    "station_port",
+    "station_relation",
+    "station_status",
+    "vehicle_fuel_type",
+    "vehicle_registration",
 ]
 
 # Copied whole.
 KEEP_ALL = {
-    "access_type", "census_division", "charging_level", "connector_type",
-    "energy_sector", "exclusion_log", "ingestion_run", "owner_type", "state",
-    "station_status", "vehicle_fuel_type", "vehicle_registration",
+    "access_type",
+    "census_division",
+    "charging_level",
+    "connector_type",
+    "energy_sector",
+    "exclusion_log",
+    "ingestion_run",
+    "owner_type",
+    "state",
+    "station_status",
+    "vehicle_fuel_type",
+    "vehicle_registration",
 }
 
 PRICE_MONTHS = 12
@@ -120,11 +145,15 @@ def sample_stations(header, rows, n, rng, relation_rows, rel_header):
 
 def main() -> None:
     repo_root = Path(__file__).resolve().parents[2]
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     p.add_argument("--src", type=Path, required=True, help="folder with the 19 snapshot CSVs")
     p.add_argument("--out", type=Path, default=repo_root / "Scripts/tests/fixtures/clean")
     p.add_argument("--stations", type=int, default=200, help="target station count (default 200)")
-    p.add_argument("--seed", type=int, default=42, help="random seed, so reruns give the same fixtures")
+    p.add_argument(
+        "--seed", type=int, default=42, help="random seed, so reruns give the same fixtures"
+    )
     args = p.parse_args()
 
     missing = [f for f in FILES if not (args.src / f"{f}.csv").exists()]
@@ -157,8 +186,10 @@ def main() -> None:
     out["station_relation"] = (rel_h, [r for r in rel_rows if r[a] in chosen and r[b] in chosen])
 
     # Networks and agencies used by the sampled stations
-    for name, st_col, own_col in (("ev_network", "network_id", "network_id"),
-                                  ("federal_agency", "federal_agency_id", "agency_id")):
+    for name, st_col, own_col in (
+        ("ev_network", "network_id", "network_id"),
+        ("federal_agency", "federal_agency_id", "agency_id"),
+    ):
         used = {r[col(st_h, st_col, "station")] for r in stations}
         h, rows = data[name]
         i = col(h, own_col, name)
