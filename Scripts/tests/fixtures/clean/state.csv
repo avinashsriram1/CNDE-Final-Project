@@ -1,0 +1,52 @@
+state_code,state_name,division_code
+AK,Alaska,PACN
+AL,Alabama,ESC
+AR,Arkansas,WSC
+AZ,Arizona,MTN
+CA,California,PACC
+CO,Colorado,MTN
+CT,Connecticut,NEW
+DC,District of Columbia,SAT
+DE,Delaware,SAT
+FL,Florida,SAT
+GA,Georgia,SAT
+HI,Hawaii,PACN
+IA,Iowa,WNC
+ID,Idaho,MTN
+IL,Illinois,ENC
+IN,Indiana,ENC
+KS,Kansas,WNC
+KY,Kentucky,ESC
+LA,Louisiana,WSC
+MA,Massachusetts,NEW
+MD,Maryland,SAT
+ME,Maine,NEW
+MI,Michigan,ENC
+MN,Minnesota,WNC
+MO,Missouri,WNC
+MS,Mississippi,ESC
+MT,Montana,MTN
+NC,North Carolina,SAT
+ND,North Dakota,WNC
+NE,Nebraska,WNC
+NH,New Hampshire,NEW
+NJ,New Jersey,MAT
+NM,New Mexico,MTN
+NV,Nevada,MTN
+NY,New York,MAT
+OH,Ohio,ENC
+OK,Oklahoma,WSC
+OR,Oregon,PACC
+PA,Pennsylvania,MAT
+RI,Rhode Island,NEW
+SC,South Carolina,SAT
+SD,South Dakota,WNC
+TN,Tennessee,ESC
+TX,Texas,WSC
+UT,Utah,MTN
+VA,Virginia,SAT
+VT,Vermont,NEW
+WA,Washington,PACC
+WI,Wisconsin,ENC
+WV,West Virginia,SAT
+WY,Wyoming,MTN

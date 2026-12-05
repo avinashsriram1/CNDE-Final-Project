@@ -1,0 +1,7 @@
+owner_type_code,description
+P,Privately owned
+T,Utility owned
+FG,Federal government owned
+SG,State government owned
+LG,Local government owned
+J,Jointly owned

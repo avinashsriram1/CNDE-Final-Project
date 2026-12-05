@@ -1,0 +1,9 @@
+connector_code,description
+J1772,SAE J1772 (Level 2)
+J1772COMBO,CCS / SAE J1772 Combo (DC fast)
+TESLA,Tesla / NACS
+CHADEMO,CHAdeMO (DC fast)
+NEMA1450,NEMA 14-50 outlet
+NEMA515,NEMA 5-15 outlet
+NEMA520,NEMA 5-20 outlet
+J3271,SAE J3271 (megawatt charging)
