@@ -12,6 +12,8 @@ mode with GTID enforcement (Cloud SQL's settings), using CSVs produced by
 | `../load/import_clean_from_gcs.sh` | `gcloud sql import csv` of 19 files into `ev_stage` | Cloud Shell, after 02 |
 | `03_load.sql` | Header check, code to key mapping, typed upserts, load report | After the import |
 | `04_assertions.sql` | Integrity (error) and data-quality (warn) checks | After 03; also in CI |
+| `05_dml_demo.sql` | Transactional INSERT/UPDATE/UPSERT/DELETE CASCADE, ROLLBACK, opt-in constraint-error demos | After the load; demo transaction rolls back; only enable deliberate failures with team approval |
+| `06_analytics.sql` | Read-only Q1–Q5: LAG, RANK, cumulative SUM, PERCENT_RANK, GROUP BY and Gap Score v0 | On populated `ev_oltp`; export Top 10 for Part C reconciliation |
 
 ## Load the shared Cloud SQL database
 
@@ -24,9 +26,11 @@ mode with GTID enforcement (Cloud SQL's settings), using CSVs produced by
 4. Workbench: run `04_assertions.sql`. Error rows must all be `PASS`; warn rows are facts
    to explain in the deck.
 
-`03_load.sql` is one transaction and stops with a readable error if a CSV's columns moved,
+`03_load.sql` checks headers and cleans staging **before** its typed-upsert transaction; it stops with a readable error if a CSV's columns moved,
 a code has no lookup row, or the import was skipped. In Workbench, run `ROLLBACK;` after a
 failure. Re-running 02 → import → 03 changes nothing (idempotent upserts; ids stay stable).
+
+Part B execution evidence is documented in [`Docs/validation_results.md`](../../Docs/validation_results.md). The three deliberate constraint violations in `05_dml_demo.sql` must remain commented out in the standard script; enable one INSERT at a time only with team approval.
 
 ## Design notes
 

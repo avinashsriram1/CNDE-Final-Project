@@ -14,15 +14,17 @@ AFDC registrations file ├─> Python ingestion (Docker) ─> GCS raw zone  raw
 EIA API v2 prices ──────┘                                   │
                                      ┌──────────────────────┴───────────────────┐
                                      ▼                                          ▼
-                     PostgreSQL OLTP (3NF, Docker)             Databricks Medallion (Delta)
+                     Cloud SQL MySQL 8.4 OLTP (3NF, InnoDB)             Databricks Medallion (Delta)
                                                                Bronze → Silver → Gold
                                                                                 │
                                                                                 ▼
                                                                     Tableau dashboard
-CI: GitHub Actions (ruff, pytest, Postgres service container, docker build)
+CI: GitHub Actions (ruff, pytest, local mysql:8.4 service container, docker build; verify workflow status)
 ```
 
-Analytical platform is Databricks Free Edition **pending the K5 Tableau connection test**; the decision and fallback are recorded in [`Docs/decisions.md`](Docs/decisions.md). A rendered diagram replaces this sketch in W2-11.
+**Operational implementation:** The original PostgreSQL plan was superseded by team decision [D-004](Docs/decisions.md): a populated shared Cloud SQL MySQL 8.4 instance with a local `mysql:8.4` reproduction target. Clean GCS snapshots land in `ev_stage` and are typed/upserted into `ev_oltp` per [D-005](Docs/decisions.md); see the [SQL guide](Scripts/sql/README.md), [OLTP architecture trade-offs](Docs/architecture_tradeoffs.md), and [SQL validation evidence](Docs/validation_results.md). Part B's 05 DML and 06 analytics scripts are in `Scripts/sql/`. Do not run destructive `01_ddl.sql` against the populated shared instance.
+
+**Analytical status:** Databricks Free Edition to Tableau integration remains pending confirmation under [D-002](Docs/decisions.md). The CI description above is the intended local-MySQL target, not a claim of a verified passing pipeline.
 
 ## Repository layout
 
@@ -30,9 +32,9 @@ Analytical platform is Databricks Free Edition **pending the K5 Tableau connecti
 |---|---|---|
 | `Docs/` | Scope approval, data contract, decisions log, profiling, cleaning rules, gap score, tradeoffs, recommendations, ERD, deck | All |
 | `Scripts/ingestion/` | Source modules, shared HTTP client, GCS upload, Databricks push | Part A |
-| `Scripts/common/` | Shared cleaning module (used by Postgres loader and Silver) | Part A |
+| `Scripts/common/` | Shared cleaning module (used by MySQL loader and intended Silver processing) | Part A |
 | `Scripts/profiling/` | Profiling script, EDA notebook | Part A |
-| `Scripts/sql/`, `Scripts/load/` | Postgres DDL/DML/analytics/assertions, loader | Part B |
+| `Scripts/sql/`, `Scripts/load/` | MySQL 8.4 DDL/DML/analytics/assertions, staged GCS loader | Part B |
 | `Scripts/databricks/` | Bronze/Silver/Gold notebooks (source format), Gold assertions | Part C |
 | `Scripts/deploy/` | gcloud bucket create/teardown, GitHub repo setup | Parts A, D |
 | `Scripts/tests/` | pytest suites and small sample fixtures | All (wired by D) |
@@ -74,7 +76,7 @@ ruff check . && ruff format --check . && pytest
 
 ## Reproduction (end to end)
 
-*TBD (W2-11, Part D).* Will cover: prerequisites and free accounts, `docker compose` one-command run (ingest → GCS → Postgres load → tests), Databricks notebook order, Tableau connection, and expected row counts. Verified by two fresh-clone tests (12/5, 12/8).
+*TBD (W2-11, Part D).* Will cover: prerequisites and free accounts, `docker compose` one-command run (ingest → GCS → MySQL load → tests), Databricks notebook order, Tableau connection, and expected row counts. Verified by two fresh-clone tests (12/5, 12/8).
 
 ## Teardown and cost
 
@@ -86,7 +88,7 @@ Video link: see [`Video/link.md`](Video/link.md) (*TBD*, 12/9).
 
 ## AI usage disclosure
 
-We used generative AI (Claude) as an assistant for parts of this project. What it helped with, and who verified it, is logged in [`AI_USAGE.md`](AI_USAGE.md). The team is responsible for the correctness of everything submitted.
+We used generative AI (Claude and ChatGPT) as assistants for parts of this project. What it helped with, and who verified it, is logged in [`AI_USAGE.md`](AI_USAGE.md). The team is responsible for the correctness of everything submitted.
 
 ## References
 
