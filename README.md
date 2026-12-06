@@ -4,7 +4,9 @@ Cloud Native Data Engineering (CNDE) Final Project, Group 3: Norah Alshahrani, A
 
 **Business question:** where should a charging network operator build its next public stations? We combine existing charger supply (NREL/AFDC stations API), EV demand (AFDC state registrations), and operating-cost proxy (EIA electricity prices) into an explainable, state-level gap score, delivered through a Tableau dashboard.
 
-> **Status:** scaffold only (K2, 2026-11-19). Sections marked *TBD* are filled in by the owning Part as work lands. Scope is the MVP (five mandatory layers); extensions are future work.
+
+> **Status (2026-12-05):** Part B's MySQL OLTP reference and Part C's Databricks Bronze → Silver → Gold pipeline have been implemented and validated. Tableau connectivity and final dashboard delivery remain pending.
+
 
 ## Architecture
 
@@ -24,7 +26,9 @@ CI: GitHub Actions (ruff, pytest, local mysql:8.4 service container, docker buil
 
 **Operational implementation:** The original PostgreSQL plan was superseded by team decision [D-004](Docs/decisions.md): a populated shared Cloud SQL MySQL 8.4 instance with a local `mysql:8.4` reproduction target. Clean GCS snapshots land in `ev_stage` and are typed/upserted into `ev_oltp` per [D-005](Docs/decisions.md); see the [SQL guide](Scripts/sql/README.md), [OLTP architecture trade-offs](Docs/architecture_tradeoffs.md), and [SQL validation evidence](Docs/validation_results.md). Part B's 05 DML and 06 analytics scripts are in `Scripts/sql/`. Do not run destructive `01_ddl.sql` against the populated shared instance.
 
-**Analytical status:** Databricks Free Edition to Tableau integration remains pending confirmation under [D-002](Docs/decisions.md). The CI description above is the intended local-MySQL target, not a claim of a verified passing pipeline.
+
+**Analytical status:** Part C successfully implemented and validated the Databricks Medallion pipeline, including 3 Bronze tables, 8 rebuilt Silver Delta tables, and a 51-state Gold Gap Score. The end-to-end Gold reconciliation returned 0 differences in both directions. See [Part C Architecture](Docs/part_c_architecture.md), [OLAP Model](Docs/part_c_olap_model.md), and [Validation Report](Docs/part_c_validation_report.md). Tableau integration remains pending.
+
 
 ## Repository layout
 
@@ -51,7 +55,7 @@ Parts were assigned by random draw at kickoff (11/18). Each member commits their
 |---|---|---|---|
 | A | Data Acquisition and Quality | _TBD_ | B |
 | B | Operational Store and Business Framing | _TBD_ | C |
-| C | Lakehouse and Gap Analytics | _TBD_ | D |
+| C | Lakehouse and Gap Analytics | Zhehao (Jack) Zhang | D |
 | D | DevOps and Visual Delivery | _TBD_ | A |
 
 Platform owners: GCP = Part A, Databricks = Part C, GitHub admin = Avinash (settings managed by Part D). Never share passwords; owners add teammates as users.
@@ -77,6 +81,27 @@ ruff check . && ruff format --check . && pytest
 ## Reproduction (end to end)
 
 *TBD (W2-11, Part D).* Will cover: prerequisites and free accounts, `docker compose` one-command run (ingest → GCS → MySQL load → tests), Databricks notebook order, Tableau connection, and expected row counts. Verified by two fresh-clone tests (12/5, 12/8).
+
+### Databricks Part C Reproduction
+
+**Source snapshot:** GCS raw data dated 2026-11-24.
+
+**Execution order:**
+1. `Scripts/databricks/PartC_01_Bronze_Ingestion.py`
+2. `Scripts/databricks/PartC_02_Bronze_to_Silver.py`
+3. `Scripts/databricks/04_gold_end_to_end_test.sql`
+4. `Scripts/databricks/05_validation.sql`
+
+**Validated results:**
+- Bronze: 3 Delta tables (91,776 / 520 / 19,158 rows).
+- Silver: 8 reconstructed Delta tables (312,252 total rows).
+- Gold: 51-state Gap Score.
+- Referential integrity: 0 orphan records.
+- End-to-end Gold reconciliation: 0 differences in both directions.
+
+**Prerequisites:** The raw source files must be uploaded to the Databricks Volume. Gold reconciliation requires the existing reference Gold table and the 51-state reference fixture.
+
+For implementation details, see [Part C Architecture](Docs/part_c_architecture.md), [Validation Report](Docs/part_c_validation_report.md), and [Part C Handoff](Docs/part_c_handoff.md).
 
 ## Teardown and cost
 
