@@ -82,26 +82,38 @@ ruff check . && ruff format --check . && pytest
 
 *TBD (W2-11, Part D).* Will cover: prerequisites and free accounts, `docker compose` one-command run (ingest → GCS → MySQL load → tests), Databricks notebook order, Tableau connection, and expected row counts. Verified by two fresh-clone tests (12/5, 12/8).
 
+
 ### Databricks Part C Reproduction
 
-**Source snapshot:** GCS raw data dated 2026-11-24.
+**Source snapshots:**
+- Raw data: GCS, 2026-11-24
+- Clean reference CSVs: GCS, 2026-11-26
 
 **Execution order:**
 1. `Scripts/databricks/PartC_01_Bronze_Ingestion.py`
 2. `Scripts/databricks/PartC_02_Bronze_to_Silver.py`
-3. `Scripts/databricks/04_gold_end_to_end_test.sql`
-4. `Scripts/databricks/05_validation.sql`
+3. `Scripts/databricks/06_reference_dimensions.sql`
+4. `Scripts/databricks/04_gold_end_to_end_test.sql`
+5. `Scripts/databricks/05_validation.sql`
 
 **Validated results:**
-- Bronze: 3 Delta tables (91,776 / 520 / 19,158 rows).
-- Silver: 8 reconstructed Delta tables (312,252 total rows).
+- Bronze: 3 Delta tables.
+- Silver: 8 core tables (312,252 records) plus 2 reference dimensions.
+- Data quality: primary key, null, and referential integrity checks passed.
+- Silver reconciliation: 0 differences in tested fields.
 - Gold: 51-state Gap Score.
-- Referential integrity: 0 orphan records.
-- End-to-end Gold reconciliation: 0 differences in both directions.
+- Final bidirectional Gold reconciliation: 0/0 differences.
+- GitHub CI: lint-and-test and oltp-load passed.
 
-**Prerequisites:** The raw source files must be uploaded to the Databricks Volume. Gold reconciliation requires the existing reference Gold table and the 51-state reference fixture.
+**Prerequisites and limitations:**
+- Raw files and Part A reference CSVs must be staged in the Databricks Volume.
+- Some Silver validation cells still require preexisting reference tables.
+- Comparing Gold outputs requires the original reference Gold table.
+- A completely fresh-workspace reproduction is not yet verified.
+- Tableau integration is owned by Part D.
 
-For implementation details, see [Part C Architecture](Docs/part_c_architecture.md), [Validation Report](Docs/part_c_validation_report.md), and [Part C Handoff](Docs/part_c_handoff.md).
+For details, see [Part C Handoff](Docs/part_c_handoff.md) and [Validation Report](Docs/part_c_validation_report.md).
+
 
 ## Teardown and cost
 
