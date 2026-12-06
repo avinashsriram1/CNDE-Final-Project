@@ -77,8 +77,6 @@ ORDER BY gap_score DESC;
 **Remaining dependency:** The Gold comparison requires the existing original Gold table, and some Silver validation cells reference preexisting Silver tables. A completely fresh-workspace reproduction has not yet been tested.
 
 
-To reproduce the **original** `Scripts/databricks/03_gold_gap_score.sql`, the separately loaded `workspace.cnde_silver` reference tables must already exist. Both Gold definitions currently use a 51-state `workspace.cnde_bronze.bronze_state` fixture; it is not yet a standalone Silver dimension. These dependencies mean the current pipeline is a validated implementation, **not a completely self-contained fresh-workspace bootstrap**.
-
 Delta table writes use skip-if-exists snapshot initialization rather than incremental CDC/`MERGE`. Rebuilds after modifying source logic require explicit table versioning/replacement. Do not rerun scripts against shared original tables without reviewing their `CREATE OR REPLACE` targets.
 
 ## 4. Open issues and ownership
