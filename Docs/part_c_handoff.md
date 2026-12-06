@@ -64,11 +64,18 @@ ORDER BY gap_score DESC;
 
 ## 3. How to reproduce the Part C validations
 
-1. Create/confirm the Unity Catalog schemas `cnde_bronze`, `cnde_silver_rebuilt`, `cnde_gold`, plus the Bronze Volume. Stage the three raw files and manifest in `/Volumes/workspace/cnde_bronze/raw_files/` with the names expected in the Bronze notebook.
-2. Run `Scripts/databricks/PartC_01_Bronze_Ingestion.py` in Databricks notebook order. Verify Bronze row counts (91,776 / 520 / 19,158).
-3. Run `Scripts/databricks/PartC_02_Bronze_to_Silver.py` in order. Verify the eight table counts, unique keys and all six foreign-key anti-join results.
-4. Run `Scripts/databricks/04_gold_end_to_end_test.sql` to rebuild `state_gap_score_rebuilt`; **full-row reconciliation also requires the previously created original `state_gap_score` table**.
-5. Run the read-only queries in `Scripts/databricks/05_validation.sql` and preserve their actual results.
+
+1. Prepare the Databricks schemas and Volume. Upload the three raw source files, manifest, and Part A clean reference CSVs to `/Volumes/workspace/cnde_bronze/raw_files/`.
+2. Run `Scripts/databricks/PartC_01_Bronze_Ingestion.py` to create the three Bronze Delta tables.
+3. Run `Scripts/databricks/PartC_02_Bronze_to_Silver.py` to rebuild and validate the eight core Silver tables.
+4. Run `Scripts/databricks/06_reference_dimensions.sql` to create State (51 rows) and Vehicle Fuel Type (12 rows) directly from Part A's clean CSVs.
+5. Run `Scripts/databricks/04_gold_end_to_end_test.sql` to recalculate the 51-state Gold Gap Score.
+6. Run `Scripts/databricks/05_validation.sql` to verify the results.
+
+**Validated results:** All key checks passed. The final bidirectional Gold reconciliation returned 0/0 differences.
+
+**Remaining dependency:** The Gold comparison requires the existing original Gold table, and some Silver validation cells reference preexisting Silver tables. A completely fresh-workspace reproduction has not yet been tested.
+
 
 To reproduce the **original** `Scripts/databricks/03_gold_gap_score.sql`, the separately loaded `workspace.cnde_silver` reference tables must already exist. Both Gold definitions currently use a 51-state `workspace.cnde_bronze.bronze_state` fixture; it is not yet a standalone Silver dimension. These dependencies mean the current pipeline is a validated implementation, **not a completely self-contained fresh-workspace bootstrap**.
 
@@ -77,7 +84,7 @@ Delta table writes use skip-if-exists snapshot initialization rather than increm
 ## 4. Open issues and ownership
 
 - **Part D:** select and test Tableau connection/extract route; deliver the final dashboard and document refresh procedure.
-- **Part C follow-up:** formalize the state and fuel reference dimensions in rebuilt Silver, replace fixture/hard-coded lookup dependencies, and fully reconcile connector/relation/network/agency rows against Part A cleaned reference files (not only counts, keys, and referential integrity).
+- **Part C follow-up:** All eight core Silver tables have passed their reconciliation checks, and the State/Fuel dimensions are sourced from Part A's clean CSVs. Remaining work is to verify a completely fresh-workspace execution and remove validation dependencies on preexisting reference tables.
 - **Part C review:** keep raw data and credentials out of GitHub; ensure the notebook code and SQL filenames match README links; inspect PR CI and address format/lint failures before merge.
 - **Part D/reviewer:** validate presentation against actual field definitions; residential electricity prices are a proxy, not commercial charging-station operating expenses. Rankings are state-level guidance, not site-level NPV optimization.
 
