@@ -43,7 +43,15 @@ The reproducible `PartC_02_Bronze_to_Silver.py` Notebook implements Spark transf
 
 **Bridge-table reconciliation:** The reconstructed `station_connector` (103,852 rows) and `station_relation` (1,088 rows) tables were compared against Part A's dated clean CSV snapshot (`2026-11-26`) using bidirectional `exceptAll`. Both returned 0 differences in either direction. Full key-field reconciliation: PASS.
 
-**Remaining coverage:** `ev_network` and `federal_agency` still require full field-by-field comparison. Independent reference-dimension sourcing and clean-workspace reproducibility also remain outstanding.
+
+**Final Silver reconciliation:** All eight core Silver tables have been validated. Station, ports, registrations, prices, connectors, relations, EV networks, and federal agencies matched their reference datasets, with 0 differences in the tested fields.
+
+**Reference dimensions:** State (51 rows) and Vehicle Fuel Type (12 rows) were rebuilt directly from Part A's clean CSV snapshot. Both passed uniqueness, null-key, and bidirectional reconciliation checks.
+
+**Final Gold validation:** Recalculated the 51-state Gold table using the rebuilt Silver dimensions. Bidirectional EXCEPT ALL returned 0/0 differences.
+
+**Remaining limitation:** A full fresh-workspace reproduction still needs testing. The validation notebooks use preexisting reference tables for some comparisons, and the Gold reconciliation requires the original reference Gold table. Tableau integration remains with Part D.
+
 
 
 ## 3. Gold scoring and end-to-end agreement
@@ -61,8 +69,9 @@ The reproducible `PartC_02_Bronze_to_Silver.py` Notebook implements Spark transf
 
 ## 4. Design limitations and outstanding actions
 
-1. `workspace.cnde_bronze.bronze_state` is a verified 51-state *fixture* used by Gold for names/state universe. A formal production `cnde_silver_rebuilt.state` dimension, plus a retained `vehicle_fuel_type` dimension, should be materialized and explicitly sourced from the Part A clean reference tables before claiming a complete dimensional model. The rebuilt Gold test currently selects fuel IDs 1 (EV) and 2 (PHEV) directly, matching Part A's `reference.py`.
-2. The Bronze Notebook normalizes wide CSV column headers to Delta-compatible snake_case. Raw files remain unchanged in the Volume. The exported Notebook contains a redundant temporary repair block that should be removed before review, preserving the corrected STEP 8.
+
+1. **Reference dimensions:** The `state` (51 rows) and `vehicle_fuel_type` (12 rows) dimensions are now created directly from Part A's dated clean CSV snapshot using `06_reference_dimensions.sql`. Gold uses both rebuilt Silver dimensions. Final bidirectional Gold reconciliation returned 0/0 differences.
+2. **Reproducibility limitation:** The Bronze and Silver pipelines have been validated, but a completely fresh-workspace execution has not yet been tested. Raw and reference CSV files currently require manual staging in the Databricks Volume. Some Silver validation steps also depend on existing reference tables.
 3. Databricks Free Edition → Tableau connectivity remains **unverified**; Part D must decide between a live connector and an exported Gold extract, and record the outcome under `Docs/decisions.md` D-002.
 4. The final PR should include real screenshots of the bronze counts, silver quality checks, and zero-difference Gold reconciliation, as well as the Notebook run order and required GCS file paths.
 5. A residential retail electricity price is a **cost proxy**, not commercial charging-site operating cost. The score is an explainable state-level prioritization heuristic, not a financial NPV or city/site optimization model.
