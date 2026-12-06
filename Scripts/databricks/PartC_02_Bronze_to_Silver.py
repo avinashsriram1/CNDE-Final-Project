@@ -1,11 +1,17 @@
 # Databricks notebook source
 
+from functools import reduce
+from operator import or_
+
+from pyspark.sql import functions as F
+from pyspark.sql.types import ArrayType, LongType, StringType, StructField, StructType
+from pyspark.sql.window import Window
+
 # ============================================================
 # CNDE Part C - Bronze to Silver
 # Step 1: Vehicle Registration Transformation
 # ============================================================
 
-from pyspark.sql import functions as F
 
 BRONZE = "workspace.cnde_bronze"
 SILVER = "workspace.cnde_silver"
@@ -26,7 +32,7 @@ fuel_columns = {
     "methanol": 9,
     "gasoline": 10,
     "diesel": 11,
-    "unknown_fuel": 12
+    "unknown_fuel": 12,
 }
 
 # Check expected source columns
@@ -39,38 +45,21 @@ assert not missing, f"Missing columns: {missing}"
 wide = raw.select(
     F.trim(F.col("state")).alias("state_name"),
     F.col("year").cast("int").alias("year"),
-    *[
-        F.regexp_replace(F.col(c), ",", "")
-         .cast("long").alias(c)
-        for c in fuel_columns
-    ]
+    *[F.regexp_replace(F.col(c), ",", "").cast("long").alias(c) for c in fuel_columns],
 )
 
 # Fail if a required value is invalid
-invalid_condition = (
-    F.col("state_name").isNull() |
-    F.col("year").isNull()
-)
+invalid_condition = F.col("state_name").isNull() | F.col("year").isNull()
 
 for c in fuel_columns:
-    invalid_condition = (
-        invalid_condition |
-        F.col(c).isNull() |
-        (F.col(c) < 0)
-    )
+    invalid_condition = invalid_condition | F.col(c).isNull() | (F.col(c) < 0)
 
-assert wide.filter(invalid_condition).count() == 0, (
-    "Invalid registration values"
-)
+assert wide.filter(invalid_condition).count() == 0, "Invalid registration values"
 
 # Remove the United States total rows
-us_total = wide.filter(
-    F.col("state_name") == "United States"
-)
+us_total = wide.filter(F.col("state_name") == "United States")
 
-states = wide.filter(
-    F.col("state_name") != "United States"
-)
+states = wide.filter(F.col("state_name") != "United States")
 
 assert us_total.count() == 10
 assert states.count() == 510
@@ -78,82 +67,49 @@ assert states.count() == 510
 # Validate source totals against US rows
 fuel_cols = list(fuel_columns)
 
-state_totals = states.groupBy("year").agg(
-    *[F.sum(c).alias(c) for c in fuel_cols]
-)
+state_totals = states.groupBy("year").agg(*[F.sum(c).alias(c) for c in fuel_cols])
 
-comparison = state_totals.alias("s").join(
-    us_total.alias("u"), "year", "inner"
-)
+comparison = state_totals.alias("s").join(us_total.alias("u"), "year", "inner")
 
 assert comparison.count() == 10
 
 mismatch_condition = F.lit(False)
 
 for c in fuel_cols:
-    mismatch_condition = (
-        mismatch_condition |
-        (F.col(f"s.{c}") != F.col(f"u.{c}"))
-    )
+    mismatch_condition = mismatch_condition | (F.col(f"s.{c}") != F.col(f"u.{c}"))
 
-assert comparison.filter(mismatch_condition).count() == 0, (
-    "State sums do not match US totals"
-)
+assert comparison.filter(mismatch_condition).count() == 0, "State sums do not match US totals"
 
 # Map state names to state codes
-state_lookup = spark.table(
-    f"{BRONZE}.bronze_state"
-).select(
-    "state_name",
-    "state_code"
-)
+state_lookup = spark.table(f"{BRONZE}.bronze_state").select("state_name", "state_code")
 
-mapped = states.join(
-    state_lookup,
-    on="state_name",
-    how="left"
-)
+mapped = states.join(state_lookup, on="state_name", how="left")
 
-assert mapped.filter(
-    F.col("state_code").isNull()
-).count() == 0, "Unknown states found"
+assert mapped.filter(F.col("state_code").isNull()).count() == 0, "Unknown states found"
 
 # Convert 12 fuel columns from wide to long
 fuel_array = F.array(
     *[
-        F.struct(
-            F.lit(fuel_id).alias("fuel_type_id"),
-            F.col(col_name).alias("vehicle_count")
-        )
+        F.struct(F.lit(fuel_id).alias("fuel_type_id"), F.col(col_name).alias("vehicle_count"))
         for col_name, fuel_id in fuel_columns.items()
     ]
 )
 
 silver_rebuilt = (
-    mapped
-    .select(
-        "state_code",
-        "year",
-        F.explode(fuel_array).alias("fuel")
-    )
+    mapped.select("state_code", "year", F.explode(fuel_array).alias("fuel"))
     .select(
         "state_code",
         "year",
         F.col("fuel.fuel_type_id").alias("fuel_type_id"),
-        F.col("fuel.vehicle_count").alias("vehicle_count")
+        F.col("fuel.vehicle_count").alias("vehicle_count"),
     )
-    .withColumn(
-        "loaded_run_id",
-        F.lit(202611242315043).cast("long")
-    )
+    .withColumn("loaded_run_id", F.lit(202611242315043).cast("long"))
 )
 
 # Validate reconstructed table
 row_count = silver_rebuilt.count()
 
-unique_count = silver_rebuilt.select(
-    "state_code", "year", "fuel_type_id"
-).distinct().count()
+unique_count = silver_rebuilt.select("state_code", "year", "fuel_type_id").distinct().count()
 
 print("Rebuilt Silver rows:", row_count)
 print("Unique keys:", unique_count)
@@ -170,27 +126,16 @@ print("Vehicle Registration transformation: PASS")
 # Compare rebuilt data with existing Silver
 # Do NOT overwrite existing Silver tables
 
-existing = spark.table(
-    "workspace.cnde_silver.vehicle_registration"
-)
+existing = spark.table("workspace.cnde_silver.vehicle_registration")
 
-compare_columns = [
-    "state_code",
-    "year",
-    "fuel_type_id",
-    "vehicle_count"
-]
+compare_columns = ["state_code", "year", "fuel_type_id", "vehicle_count"]
 
 rebuilt_data = silver_rebuilt.select(*compare_columns)
 existing_data = existing.select(*compare_columns)
 
-only_rebuilt = rebuilt_data.exceptAll(
-    existing_data
-).count()
+only_rebuilt = rebuilt_data.exceptAll(existing_data).count()
 
-only_existing = existing_data.exceptAll(
-    rebuilt_data
-).count()
+only_existing = existing_data.exceptAll(rebuilt_data).count()
 
 print("Rows only in rebuilt Silver:", only_rebuilt)
 print("Rows only in existing Silver:", only_existing)
@@ -208,44 +153,28 @@ else:
 # STEP 3 - Bronze to Silver: Electricity Prices
 # ============================================================
 
-from pyspark.sql import functions as F
 
 # Read Bronze price data
-raw_prices = spark.table(
-    "workspace.cnde_bronze.bronze_prices"
-)
+raw_prices = spark.table("workspace.cnde_bronze.bronze_prices")
 
 # Read 51-state reference
-valid_states = (
-    spark.table("workspace.cnde_bronze.bronze_state")
-    .select("state_code")
-    .distinct()
-)
+valid_states = spark.table("workspace.cnde_bronze.bronze_state").select("state_code").distinct()
 
 # Rename and convert data types
 typed_prices = raw_prices.select(
     F.trim(F.col("stateid")).alias("state_code"),
-    F.expr(
-        "try_cast(concat(period, '-01') AS DATE)"
-    ).alias("period_month"),
+    F.expr("try_cast(concat(period, '-01') AS DATE)").alias("period_month"),
     F.trim(F.col("sectorid")).alias("sector_id"),
-    F.expr(
-        "try_cast(price AS DOUBLE)"
-    ).alias("price_cents_kwh")
+    F.expr("try_cast(price AS DOUBLE)").alias("price_cents_kwh"),
 )
 
 # Remove US total and regional codes
-state_prices = typed_prices.join(
-    valid_states,
-    on="state_code",
-    how="inner"
-)
+state_prices = typed_prices.join(valid_states, on="state_code", how="inner")
 
 # Validate required fields
-assert state_prices.filter(
-    F.col("period_month").isNull()
-    | F.col("sector_id").isNull()
-).count() == 0, "Invalid period or sector"
+assert (
+    state_prices.filter(F.col("period_month").isNull() | F.col("sector_id").isNull()).count() == 0
+), "Invalid period or sector"
 
 # Remove missing and invalid prices
 clean_prices = state_prices.filter(
@@ -257,48 +186,23 @@ clean_prices = state_prices.filter(
 # Detect duplicate state-month-sector keys
 keys = ["state_code", "period_month", "sector_id"]
 
-duplicate_rows = (
-    clean_prices.count()
-    - clean_prices.dropDuplicates(keys).count()
-)
+duplicate_rows = clean_prices.count() - clean_prices.dropDuplicates(keys).count()
 
 print("Raw price rows:", raw_prices.count())
-print(
-    "Excluded non-state rows:",
-    typed_prices.count() - state_prices.count()
-)
-print(
-    "Excluded invalid prices:",
-    state_prices.count() - clean_prices.count()
-)
+print("Excluded non-state rows:", typed_prices.count() - state_prices.count())
+print("Excluded invalid prices:", state_prices.count() - clean_prices.count())
 print("Duplicate key rows:", duplicate_rows)
 
 # Flag conflicting duplicates instead of
 # silently choosing a record
-assert duplicate_rows == 0, (
-    "Duplicate price keys require review"
-)
+assert duplicate_rows == 0, "Duplicate price keys require review"
 
 # Preserve source lineage from Part A
-silver_prices_rebuilt = (
-    clean_prices
-    .withColumn(
-        "loaded_run_id",
-        F.lit(202611242315042).cast("long")
-    )
-    .select(
-        "state_code",
-        "period_month",
-        "sector_id",
-        "price_cents_kwh",
-        "loaded_run_id"
-    )
-)
+silver_prices_rebuilt = clean_prices.withColumn(
+    "loaded_run_id", F.lit(202611242315042).cast("long")
+).select("state_code", "period_month", "sector_id", "price_cents_kwh", "loaded_run_id")
 
-print(
-    "Rebuilt Silver price rows:",
-    silver_prices_rebuilt.count()
-)
+print("Rebuilt Silver price rows:", silver_prices_rebuilt.count())
 
 assert silver_prices_rebuilt.count() == 15757
 
@@ -312,20 +216,17 @@ print("Electricity Price transformation: PASS")
 # STEP 4 - Electricity Price Reconciliation
 # ============================================================
 
-existing_prices = spark.table(
-    "workspace.cnde_silver.electricity_price"
-)
+existing_prices = spark.table("workspace.cnde_silver.electricity_price")
+
 
 def prepare_comparison(df):
     return df.select(
         "state_code",
-        F.col("period_month").cast("date")
-            .alias("period_month"),
+        F.col("period_month").cast("date").alias("period_month"),
         "sector_id",
-        F.round(
-            F.col("price_cents_kwh"), 4
-        ).alias("price_cents_kwh")
+        F.round(F.col("price_cents_kwh"), 4).alias("price_cents_kwh"),
     )
+
 
 rebuilt = prepare_comparison(silver_prices_rebuilt)
 existing = prepare_comparison(existing_prices)
@@ -349,101 +250,62 @@ print("PASS: Electricity Prices match existing Silver")
 # STEP 5 - Bronze to Silver: Stations and Ports
 # ============================================================
 
-from pyspark.sql import functions as F
-from pyspark.sql.window import Window
-from pyspark.sql.types import (
-    StructType, StructField, StringType, LongType
-)
 
-raw_stations = spark.table(
-    "workspace.cnde_bronze.bronze_stations"
-)
+raw_stations = spark.table("workspace.cnde_bronze.bronze_stations")
 
 # Extract the fields needed for station and port ETL
-station_schema = StructType([
-    StructField("id", LongType()),
-    StructField("station_name", StringType()),
-    StructField("state", StringType()),
-    StructField("fuel_type_code", StringType()),
-    StructField("status_code", StringType()),
-    StructField("access_code", StringType()),
-    StructField("date_last_confirmed", StringType()),
-    StructField("updated_at", StringType()),
-    StructField("ev_level1_evse_num", LongType()),
-    StructField("ev_level2_evse_num", LongType()),
-    StructField("ev_dc_fast_num", LongType())
-])
+station_schema = StructType(
+    [
+        StructField("id", LongType()),
+        StructField("station_name", StringType()),
+        StructField("state", StringType()),
+        StructField("fuel_type_code", StringType()),
+        StructField("status_code", StringType()),
+        StructField("access_code", StringType()),
+        StructField("date_last_confirmed", StringType()),
+        StructField("updated_at", StringType()),
+        StructField("ev_level1_evse_num", LongType()),
+        StructField("ev_level2_evse_num", LongType()),
+        StructField("ev_dc_fast_num", LongType()),
+    ]
+)
 
 parsed = (
-    raw_stations
-    .select(
-        F.from_json(
-            F.col("raw_json"),
-            station_schema
-        ).alias("station")
-    )
+    raw_stations.select(F.from_json(F.col("raw_json"), station_schema).alias("station"))
     .select("station.*")
     .withColumnRenamed("id", "station_id")
     .withColumnRenamed("state", "state_code")
 )
 
-assert parsed.filter(
-    F.col("station_id").isNull()
-).count() == 0, "Missing station IDs"
+assert parsed.filter(F.col("station_id").isNull()).count() == 0, "Missing station IDs"
 
 # Deduplicate: keep most recently confirmed
 w = Window.partitionBy("station_id").orderBy(
-    F.col("date_last_confirmed").desc_nulls_last(),
-    F.col("updated_at").desc_nulls_last()
+    F.col("date_last_confirmed").desc_nulls_last(), F.col("updated_at").desc_nulls_last()
 )
 
 deduplicated = (
-    parsed
-    .withColumn("_rn", F.row_number().over(w))
-    .filter(F.col("_rn") == 1)
-    .drop("_rn")
+    parsed.withColumn("_rn", F.row_number().over(w)).filter(F.col("_rn") == 1).drop("_rn")
 )
 
 # Keep only 50 US states + DC
-valid_states = (
-    spark.table("workspace.cnde_bronze.bronze_state")
-    .select("state_code")
-    .distinct()
-)
+valid_states = spark.table("workspace.cnde_bronze.bronze_state").select("state_code").distinct()
 
-station_candidate = deduplicated.join(
-    valid_states,
-    on="state_code",
-    how="inner"
-)
+station_candidate = deduplicated.join(valid_states, on="state_code", how="inner")
 
 # Convert level counts into station_port rows
 port_array = F.array(
-    F.struct(
-        F.lit("L1").alias("level_code"),
-        F.col("ev_level1_evse_num").alias("port_count")
-    ),
-    F.struct(
-        F.lit("L2").alias("level_code"),
-        F.col("ev_level2_evse_num").alias("port_count")
-    ),
-    F.struct(
-        F.lit("DCFC").alias("level_code"),
-        F.col("ev_dc_fast_num").alias("port_count")
-    )
+    F.struct(F.lit("L1").alias("level_code"), F.col("ev_level1_evse_num").alias("port_count")),
+    F.struct(F.lit("L2").alias("level_code"), F.col("ev_level2_evse_num").alias("port_count")),
+    F.struct(F.lit("DCFC").alias("level_code"), F.col("ev_dc_fast_num").alias("port_count")),
 )
 
 port_candidate = (
-    station_candidate
-    .select(
-        "station_id",
-        F.explode(port_array).alias("port")
-    )
+    station_candidate.select("station_id", F.explode(port_array).alias("port"))
     .select(
         "station_id",
         F.col("port.level_code").alias("level_code"),
-        F.col("port.port_count").cast("long")
-            .alias("port_count")
+        F.col("port.port_count").cast("long").alias("port_count"),
     )
     .filter(F.col("port_count") > 0)
 )
@@ -459,13 +321,9 @@ print("Outside 51-state universe:", dedup_count - station_count)
 print("Silver station candidates:", station_count)
 print("Silver port candidates:", port_count)
 
-assert station_candidate.select(
-    "station_id"
-).distinct().count() == station_count
+assert station_candidate.select("station_id").distinct().count() == station_count
 
-assert port_candidate.select(
-    "station_id", "level_code"
-).distinct().count() == port_count
+assert port_candidate.select("station_id", "level_code").distinct().count() == port_count
 
 print("Station key validation: PASS")
 
@@ -477,13 +335,9 @@ print("Station key validation: PASS")
 # STEP 6 - Reconcile Stations and Ports
 # ============================================================
 
-existing_station = spark.table(
-    "workspace.cnde_silver.station"
-)
+existing_station = spark.table("workspace.cnde_silver.station")
 
-existing_port = spark.table(
-    "workspace.cnde_silver.station_port"
-)
+existing_port = spark.table("workspace.cnde_silver.station_port")
 
 # Compare source-derived station fields
 station_cols = [
@@ -492,7 +346,7 @@ station_cols = [
     "state_code",
     "fuel_type_code",
     "status_code",
-    "access_code"
+    "access_code",
 ]
 
 a = station_candidate.select(*station_cols)
@@ -502,11 +356,7 @@ station_diff_new = a.exceptAll(b).count()
 station_diff_old = b.exceptAll(a).count()
 
 # Compare all three port fields
-port_cols = [
-    "station_id",
-    "level_code",
-    "port_count"
-]
+port_cols = ["station_id", "level_code", "port_count"]
 
 c = port_candidate.select(*port_cols)
 d = existing_port.select(*port_cols)
@@ -522,12 +372,7 @@ print("\nPORT RECONCILIATION")
 print("Only in rebuilt:", port_diff_new)
 print("Only in existing:", port_diff_old)
 
-if all(x == 0 for x in [
-    station_diff_new,
-    station_diff_old,
-    port_diff_new,
-    port_diff_old
-]):
+if all(x == 0 for x in [station_diff_new, station_diff_old, port_diff_new, port_diff_old]):
     print("\nPASS: Core Stations and Ports match Silver")
 else:
     print("\nREVIEW: Differences need investigation")
@@ -541,68 +386,38 @@ else:
 # Station Connectors and Related Stations
 # ============================================================
 
-from pyspark.sql import functions as F
-from pyspark.sql.types import (
-    StructType, StructField, StringType,
-    LongType, ArrayType
-)
 
 # Read source Bronze records
-raw = spark.table(
-    "workspace.cnde_bronze.bronze_stations"
-)
+raw = spark.table("workspace.cnde_bronze.bronze_stations")
 
 # Parse nested station fields
-schema = StructType([
-    StructField("id", LongType()),
-    StructField(
-        "ev_connector_types",
-        ArrayType(StringType())
-    ),
-    StructField(
-        "related_stations",
-        ArrayType(
-            StructType([
-                StructField("id", LongType())
-            ])
-        )
-    )
-])
+schema = StructType(
+    [
+        StructField("id", LongType()),
+        StructField("ev_connector_types", ArrayType(StringType())),
+        StructField("related_stations", ArrayType(StructType([StructField("id", LongType())]))),
+    ]
+)
 
 parsed = (
-    raw.select(
-        F.from_json("raw_json", schema).alias("s")
-    )
+    raw.select(F.from_json("raw_json", schema).alias("s"))
     .select("s.*")
     .withColumnRenamed("id", "station_id")
 )
 
 # Only stations retained by our Silver cleaning
-valid_ids = station_candidate.select(
-    "station_id"
-).distinct()
+valid_ids = station_candidate.select("station_id").distinct()
 
-parsed = parsed.join(
-    valid_ids,
-    on="station_id",
-    how="inner"
-)
+parsed = parsed.join(valid_ids, on="station_id", how="inner")
 
 # ------------------------------------------------------------
 # A. Station Connectors
 # ------------------------------------------------------------
 
 connector_candidate = (
-    parsed
-    .select(
-        "station_id",
-        F.explode("ev_connector_types")
-            .alias("connector_code")
-    )
+    parsed.select("station_id", F.explode("ev_connector_types").alias("connector_code"))
     .filter(F.col("connector_code").isNotNull())
-    .dropDuplicates([
-        "station_id", "connector_code"
-    ])
+    .dropDuplicates(["station_id", "connector_code"])
 )
 
 # ------------------------------------------------------------
@@ -610,39 +425,20 @@ connector_candidate = (
 # ------------------------------------------------------------
 
 relations = (
-    parsed
-    .select(
-        "station_id",
-        F.explode("related_stations")
-            .alias("related")
-    )
-    .select(
-        "station_id",
-        F.col("related.id").alias(
-            "related_station_id"
-        )
-    )
+    parsed.select("station_id", F.explode("related_stations").alias("related"))
+    .select("station_id", F.col("related.id").alias("related_station_id"))
     .filter(
         F.col("related_station_id").isNotNull()
-        & (
-            F.col("station_id")
-            != F.col("related_station_id")
-        )
+        & (F.col("station_id") != F.col("related_station_id"))
     )
-    .dropDuplicates([
-        "station_id", "related_station_id"
-    ])
+    .dropDuplicates(["station_id", "related_station_id"])
 )
 
 # Remove references to excluded/nonexistent stations
 relation_candidate = relations.join(
-    valid_ids.select(
-        F.col("station_id").alias(
-            "related_station_id"
-        )
-    ),
+    valid_ids.select(F.col("station_id").alias("related_station_id")),
     on="related_station_id",
-    how="left_semi"
+    how="left_semi",
 )
 
 # ------------------------------------------------------------
@@ -655,25 +451,13 @@ relation_count = relation_candidate.count()
 print("STATION RELATIONSHIP VALIDATION")
 print("=" * 45)
 
-print(
-    "Station Connectors:",
-    connector_count,
-    "(expected 103852)"
-)
+print("Station Connectors:", connector_count, "(expected 103852)")
 
-print(
-    "Station Relations:",
-    relation_count,
-    "(expected 1088)"
-)
+print("Station Relations:", relation_count, "(expected 1088)")
 
-assert connector_count == 103852, (
-    "Station Connector count mismatch"
-)
+assert connector_count == 103852, "Station Connector count mismatch"
 
-assert relation_count == 1088, (
-    "Station Relation count mismatch"
-)
+assert relation_count == 1088, "Station Relation count mismatch"
 
 print("\nPASS: Station relationship counts validated")
 
@@ -685,74 +469,52 @@ print("\nPASS: Station relationship counts validated")
 # STEP 8 - Rebuild Network and Federal Agency Lookups
 # ============================================================
 
-from pyspark.sql import functions as F
-from pyspark.sql.window import Window
-from pyspark.sql.types import (
-    StructType, StructField,
-    StringType, LongType
-)
 
-raw = spark.table(
-    "workspace.cnde_bronze.bronze_stations"
-)
+raw = spark.table("workspace.cnde_bronze.bronze_stations")
 
-schema = StructType([
-    StructField("id", LongType()),
-    StructField("ev_network", StringType()),
-    StructField("ev_network_web", StringType()),
-    StructField(
-        "federal_agency",
-        StructType([
-            StructField("id", LongType()),
-            StructField("code", StringType()),
-            StructField("name", StringType())
-        ])
-    )
-])
+schema = StructType(
+    [
+        StructField("id", LongType()),
+        StructField("ev_network", StringType()),
+        StructField("ev_network_web", StringType()),
+        StructField(
+            "federal_agency",
+            StructType(
+                [
+                    StructField("id", LongType()),
+                    StructField("code", StringType()),
+                    StructField("name", StringType()),
+                ]
+            ),
+        ),
+    ]
+)
 
 details = (
-    raw.select(
-        F.from_json("raw_json", schema).alias("s")
-    )
+    raw.select(F.from_json("raw_json", schema).alias("s"))
     .select("s.*")
     .withColumnRenamed("id", "station_id")
-    .join(
-        station_candidate.select("station_id"),
-        on="station_id",
-        how="inner"
-    )
+    .join(station_candidate.select("station_id"), on="station_id", how="inner")
 )
 
 # EV Network lookup
 network_codes = (
-    details
-    .filter(F.col("ev_network").isNotNull())
-    .select(
-        F.col("ev_network").alias("network_code")
-    )
+    details.filter(F.col("ev_network").isNotNull())
+    .select(F.col("ev_network").alias("network_code"))
     .distinct()
 )
 
 network_window = Window.orderBy("network_code")
 
-network_candidate = (
-    network_codes
-    .withColumn(
-        "network_id",
-        F.row_number().over(network_window)
-    )
-)
+network_candidate = network_codes.withColumn("network_id", F.row_number().over(network_window))
 
 # Federal Agency lookup
 agency_candidate = (
-    details
-    .filter(
-        F.col("federal_agency.id").isNotNull()
-    )
+    details.filter(F.col("federal_agency.id").isNotNull())
     .select(
         F.col("federal_agency.id").alias("agency_id"),
         F.col("federal_agency.code").alias("agency_code"),
-        F.col("federal_agency.name").alias("agency_name")
+        F.col("federal_agency.name").alias("agency_name"),
     )
     .dropDuplicates(["agency_id"])
 )
@@ -777,44 +539,22 @@ print("PASS: Network and Agency counts")
 # ============================================================
 
 rebuilt_links = (
-    details
-    .join(
-        network_candidate,
-        details.ev_network == network_candidate.network_code,
-        "left"
-    )
-    .select(
-        "station_id",
-        "network_id",
-        F.col("federal_agency.id").alias("federal_agency_id")
-    )
+    details.join(network_candidate, details.ev_network == network_candidate.network_code, "left")
+    .select("station_id", "network_id", F.col("federal_agency.id").alias("federal_agency_id"))
     .alias("r")
 )
 
 existing_links = (
     spark.table("workspace.cnde_silver.station")
-    .select(
-        "station_id",
-        "network_id",
-        "federal_agency_id"
-    )
+    .select("station_id", "network_id", "federal_agency_id")
     .alias("e")
 )
 
-comparison = rebuilt_links.join(
-    existing_links,
-    on="station_id",
-    how="full"
-)
+comparison = rebuilt_links.join(existing_links, on="station_id", how="full")
 
 mismatches = comparison.filter(
-    ~F.col("r.network_id").eqNullSafe(
-        F.col("e.network_id")
-    )
-    |
-    ~F.col("r.federal_agency_id").eqNullSafe(
-        F.col("e.federal_agency_id")
-    )
+    ~F.col("r.network_id").eqNullSafe(F.col("e.network_id"))
+    | ~F.col("r.federal_agency_id").eqNullSafe(F.col("e.federal_agency_id"))
 ).count()
 
 print("Station lookup ID mismatches:", mismatches)
@@ -833,99 +573,84 @@ else:
 # Read-only: does not overwrite existing Silver tables
 # ============================================================
 
-from pyspark.sql import functions as F
 
-source = spark.table(
-    "workspace.cnde_bronze.bronze_stations"
-)
+source = spark.table("workspace.cnde_bronze.bronze_stations")
 
-existing = spark.table(
-    "workspace.cnde_silver.station"
-)
+existing = spark.table("workspace.cnde_silver.station")
+
 
 # Extract a field from the original station JSON
 def get_raw(name):
-    return F.get_json_object(
-        F.col("raw_json"), f"$.{name}"
-    )
+    return F.get_json_object(F.col("raw_json"), f"$.{name}")
+
 
 raw_fields = [
-    "station_name", "fuel_type_code", "status_code",
-    "access_code", "owner_type_code", "state",
-    "street_address", "city", "zip",
-    "latitude", "longitude", "facility_type",
-    "maximum_vehicle_class", "open_date",
-    "expected_date", "date_last_confirmed",
-    "updated_at", "unverified", "restricted_access",
-    "ev_workplace_charging", "access_days_time",
-    "ev_pricing", "ev_network"
+    "station_name",
+    "fuel_type_code",
+    "status_code",
+    "access_code",
+    "owner_type_code",
+    "state",
+    "street_address",
+    "city",
+    "zip",
+    "latitude",
+    "longitude",
+    "facility_type",
+    "maximum_vehicle_class",
+    "open_date",
+    "expected_date",
+    "date_last_confirmed",
+    "updated_at",
+    "unverified",
+    "restricted_access",
+    "ev_workplace_charging",
+    "access_days_time",
+    "ev_pricing",
+    "ev_network",
 ]
 
 full = source.select(
     get_raw("id").cast("long").alias("station_id"),
     *[get_raw(c).alias(c) for c in raw_fields],
-    get_raw("federal_agency.id")
-        .cast("long").alias("federal_agency_id")
+    get_raw("federal_agency.id").cast("long").alias("federal_agency_id"),
 )
 
 # Keep the 91,750 valid station IDs from earlier ETL
-valid_ids = station_candidate.select(
-    "station_id"
-).distinct()
+valid_ids = station_candidate.select("station_id").distinct()
 
-full = full.join(
-    valid_ids, "station_id", "left_semi"
-)
+full = full.join(valid_ids, "station_id", "left_semi")
 
 # Part A ZIP normalization
-zip_clean = F.regexp_replace(
-    F.col("zip"), r"\.0$", ""
-)
+zip_clean = F.regexp_replace(F.col("zip"), r"\.0$", "")
 
 full = (
-    full
-    .withColumnRenamed("state", "state_code")
+    full.withColumnRenamed("state", "state_code")
     .withColumn("zip", zip_clean)
     .withColumn(
         "zip",
-        F.when(
-            F.col("zip").rlike(r"^[0-9]{1,4}$"),
-            F.lpad("zip", 5, "0")
-        ).otherwise(F.col("zip"))
+        F.when(F.col("zip").rlike(r"^[0-9]{1,4}$"), F.lpad("zip", 5, "0")).otherwise(F.col("zip")),
     )
     .withColumn("open_date", F.to_date("open_date"))
-    .withColumn(
-        "date_last_confirmed",
-        F.to_date("date_last_confirmed")
-    )
+    .withColumn("date_last_confirmed", F.to_date("date_last_confirmed"))
     .withColumn(
         "expected_date",
-        F.when(
-            F.col("status_code").isin("P", "T"),
-            F.to_date("expected_date")
-        ).otherwise(F.lit(None).cast("date"))
+        F.when(F.col("status_code").isin("P", "T"), F.to_date("expected_date")).otherwise(
+            F.lit(None).cast("date")
+        ),
     )
-    .withColumn(
-        "updated_at",
-        F.try_to_timestamp("updated_at")
-    )
+    .withColumn("updated_at", F.try_to_timestamp("updated_at"))
 )
 
 # Apply the network IDs generated in Cell 8
 full = full.join(
-    network_candidate.select(
-        "network_code", "network_id"
-    ),
-    full.ev_network ==
-        F.col("network_code"),
-    "left"
+    network_candidate.select("network_code", "network_id"),
+    full.ev_network == F.col("network_code"),
+    "left",
 )
 
 # Manifest run ID + source number 1 (stations)
-full = full.withColumn(
-    "loaded_run_id",
-    F.lit(202611242315041).cast("long")
-)
+full = full.withColumn("loaded_run_id", F.lit(202611242315041).cast("long"))
 
 # Align source-derived values with the existing schema
 fields = existing.schema.fields
@@ -935,37 +660,18 @@ missing = set(target_columns) - set(full.columns)
 assert not missing, f"Missing fields: {missing}"
 
 candidate = full.select(
-    *[
-        F.col(field.name)
-         .cast(field.dataType)
-         .alias(field.name)
-        for field in fields
-    ]
+    *[F.col(field.name).cast(field.dataType).alias(field.name) for field in fields]
 )
 
 # Compare by primary key, field by field
 a = candidate.alias("a")
 b = existing.alias("b")
 
-joined = a.join(
-    b,
-    F.col("a.station_id") ==
-        F.col("b.station_id"),
-    "full"
-)
+joined = a.join(b, F.col("a.station_id") == F.col("b.station_id"), "full")
 
 checks = [
-    F.sum(
-        F.when(
-            F.col("a.station_id").isNull(), 1
-        ).otherwise(0)
-    ).alias("only_existing"),
-
-    F.sum(
-        F.when(
-            F.col("b.station_id").isNull(), 1
-        ).otherwise(0)
-    ).alias("only_rebuilt")
+    F.sum(F.when(F.col("a.station_id").isNull(), 1).otherwise(0)).alias("only_existing"),
+    F.sum(F.when(F.col("b.station_id").isNull(), 1).otherwise(0)).alias("only_rebuilt"),
 ]
 
 for col_name in target_columns:
@@ -974,12 +680,7 @@ for col_name in target_columns:
 
     checks.append(
         F.sum(
-            F.when(
-                ~F.col(f"a.`{col_name}`").eqNullSafe(
-                    F.col(f"b.`{col_name}`")
-                ),
-                1
-            ).otherwise(0)
+            F.when(~F.col(f"a.`{col_name}`").eqNullSafe(F.col(f"b.`{col_name}`")), 1).otherwise(0)
         ).alias(col_name)
     )
 
@@ -991,10 +692,7 @@ print("Compared columns:", len(target_columns))
 print("Rebuilt rows:", candidate.count())
 print("Existing rows:", existing.count())
 
-differences = {
-    k: v for k, v in results.items()
-    if v is not None and v > 0
-}
+differences = {k: v for k, v in results.items() if v is not None and v > 0}
 
 if differences:
     print("\nFields requiring investigation:")
@@ -1013,9 +711,7 @@ else:
 
 REBUILT = "workspace.cnde_silver_rebuilt"
 
-spark.sql(
-    f"CREATE SCHEMA IF NOT EXISTS {REBUILT}"
-)
+spark.sql(f"CREATE SCHEMA IF NOT EXISTS {REBUILT}")
 
 # Use DataFrames generated in previous cells
 datasets = [
@@ -1024,40 +720,30 @@ datasets = [
     ("vehicle_registration", silver_rebuilt, 6120),
     ("electricity_price", silver_prices_rebuilt, 15757),
     ("station_connector", connector_candidate, 103852),
-    ("station_relation", relation_candidate, 1088)
+    ("station_relation", relation_candidate, 1088),
 ]
 
 print("MATERIALIZING SILVER DELTA TABLES")
 print("=" * 50)
 
 for name, df, expected in datasets:
-
     full_name = f"{REBUILT}.{name}"
 
     # Validate before writing
     actual = df.count()
 
-    assert actual == expected, (
-        f"{name}: expected {expected}, got {actual}"
-    )
+    assert actual == expected, f"{name}: expected {expected}, got {actual}"
 
     # Avoid duplicate inserts on reruns
     if spark.catalog.tableExists(full_name):
         print(f"EXISTS: {name}")
     else:
-        (
-            df.write
-            .format("delta")
-            .mode("append")
-            .saveAsTable(full_name)
-        )
+        (df.write.format("delta").mode("append").saveAsTable(full_name))
         print(f"CREATED: {name}")
 
     saved_count = spark.table(full_name).count()
 
-    assert saved_count == expected, (
-        f"Saved row count mismatch: {name}"
-    )
+    assert saved_count == expected, f"Saved row count mismatch: {name}"
 
     print(f"  Validated: {saved_count:,} rows")
 
@@ -1072,7 +758,6 @@ print("Existing cnde_silver and cnde_gold unchanged.")
 # STEP 12 - Materialize Lookup Tables
 # ============================================================
 
-from pyspark.sql import functions as F
 
 TARGET = "workspace.cnde_silver_rebuilt"
 
@@ -1080,42 +765,25 @@ TARGET = "workspace.cnde_silver_rebuilt"
 # network_candidate and details were created in Cell 8.
 
 network_web = (
-    details
-    .filter(F.col("ev_network").isNotNull())
+    details.filter(F.col("ev_network").isNotNull())
     .groupBy("ev_network")
     .agg(
         F.min("ev_network_web").alias("network_web"),
-        F.countDistinct("ev_network_web").alias("web_variants")
+        F.countDistinct("ev_network_web").alias("web_variants"),
     )
 )
 
 # Report conflicting website values, if any
-conflicts = network_web.filter(
-    F.col("web_variants") > 1
-).count()
+conflicts = network_web.filter(F.col("web_variants") > 1).count()
 
 print("Networks with multiple website values:", conflicts)
 
-network_final = (
-    network_candidate
-    .join(
-        network_web,
-        network_candidate.network_code ==
-            network_web.ev_network,
-        "left"
-    )
-    .select(
-        "network_id",
-        "network_code",
-        "network_web"
-    )
-)
+network_final = network_candidate.join(
+    network_web, network_candidate.network_code == network_web.ev_network, "left"
+).select("network_id", "network_code", "network_web")
 
-agency_final = agency_candidate.select(
-    "agency_id",
-    "agency_code",
-    "agency_name"
-)
+agency_final = agency_candidate.select("agency_id", "agency_code", "agency_name")
+
 
 def save_lookup(name, df, expected):
     table = f"{TARGET}.{name}"
@@ -1123,12 +791,7 @@ def save_lookup(name, df, expected):
     assert df.count() == expected
 
     if not spark.catalog.tableExists(table):
-        (
-            df.write
-            .format("delta")
-            .mode("append")
-            .saveAsTable(table)
-        )
+        (df.write.format("delta").mode("append").saveAsTable(table))
         print("CREATED:", table)
     else:
         print("EXISTS:", table)
@@ -1152,31 +815,18 @@ print("\nLOOKUP MATERIALIZATION COMPLETED")
 # STEP 13 - Final Silver Data Quality Validation
 # ============================================================
 
-from pyspark.sql import functions as F
-from functools import reduce
-from operator import or_
 
 BASE = "workspace.cnde_silver_rebuilt"
 
 specs = {
     "station": (91750, ["station_id"]),
-    "station_port": (
-        93557, ["station_id", "level_code"]
-    ),
-    "vehicle_registration": (
-        6120, ["state_code", "year", "fuel_type_id"]
-    ),
-    "electricity_price": (
-        15757, ["state_code", "period_month", "sector_id"]
-    ),
-    "station_connector": (
-        103852, ["station_id", "connector_code"]
-    ),
-    "station_relation": (
-        1088, ["station_id", "related_station_id"]
-    ),
+    "station_port": (93557, ["station_id", "level_code"]),
+    "vehicle_registration": (6120, ["state_code", "year", "fuel_type_id"]),
+    "electricity_price": (15757, ["state_code", "period_month", "sector_id"]),
+    "station_connector": (103852, ["station_id", "connector_code"]),
+    "station_relation": (1088, ["station_id", "related_station_id"]),
     "ev_network": (99, ["network_id"]),
-    "federal_agency": (29, ["agency_id"])
+    "federal_agency": (29, ["agency_id"]),
 }
 
 failures = []
@@ -1185,32 +835,19 @@ print("SILVER DATA QUALITY VALIDATION")
 print("=" * 60)
 
 for name, (expected, keys) in specs.items():
-
     df = spark.table(f"{BASE}.{name}")
 
     rows = df.count()
     unique_keys = df.select(*keys).distinct().count()
 
-    null_condition = reduce(
-        or_,
-        [F.col(k).isNull() for k in keys]
-    )
+    null_condition = reduce(or_, [F.col(k).isNull() for k in keys])
     null_keys = df.filter(null_condition).count()
 
-    passed = (
-        rows == expected
-        and unique_keys == rows
-        and null_keys == 0
-    )
+    passed = rows == expected and unique_keys == rows and null_keys == 0
 
     status = "PASS" if passed else "FAIL"
 
-    print(
-        f"{name}: {status} | "
-        f"rows={rows:,} | "
-        f"unique_keys={unique_keys:,} | "
-        f"null_keys={null_keys}"
-    )
+    print(f"{name}: {status} | rows={rows:,} | unique_keys={unique_keys:,} | null_keys={null_keys}")
 
     if not passed:
         failures.append(name)
@@ -1228,50 +865,30 @@ checks = {}
 # Port references
 port = spark.table(f"{BASE}.station_port")
 
-checks["orphan_ports"] = (
-    port.join(station_ids, "station_id", "left_anti")
-    .count()
-)
+checks["orphan_ports"] = port.join(station_ids, "station_id", "left_anti").count()
 
 # Connector references
 connector = spark.table(f"{BASE}.station_connector")
 
-checks["orphan_connectors"] = (
-    connector.join(
-        station_ids, "station_id", "left_anti"
-    ).count()
-)
+checks["orphan_connectors"] = connector.join(station_ids, "station_id", "left_anti").count()
 
 # Station relation references
 relation = spark.table(f"{BASE}.station_relation")
 
-checks["orphan_relation_source"] = (
-    relation.join(
-        station_ids, "station_id", "left_anti"
-    ).count()
-)
+checks["orphan_relation_source"] = relation.join(station_ids, "station_id", "left_anti").count()
 
-related_ids = station_ids.select(
-    F.col("station_id").alias("related_station_id")
-)
+related_ids = station_ids.select(F.col("station_id").alias("related_station_id"))
 
-checks["orphan_relation_target"] = (
-    relation.join(
-        related_ids, "related_station_id", "left_anti"
-    ).count()
-)
+checks["orphan_relation_target"] = relation.join(
+    related_ids, "related_station_id", "left_anti"
+).count()
 
 # Network references
 network = spark.table(f"{BASE}.ev_network")
 
 checks["orphan_network_id"] = (
-    station
-    .filter(F.col("network_id").isNotNull())
-    .join(
-        network.select("network_id"),
-        "network_id",
-        "left_anti"
-    )
+    station.filter(F.col("network_id").isNotNull())
+    .join(network.select("network_id"), "network_id", "left_anti")
     .count()
 )
 
@@ -1279,14 +896,11 @@ checks["orphan_network_id"] = (
 agency = spark.table(f"{BASE}.federal_agency")
 
 checks["orphan_agency_id"] = (
-    station
-    .filter(F.col("federal_agency_id").isNotNull())
+    station.filter(F.col("federal_agency_id").isNotNull())
     .join(
-        agency.select(
-            F.col("agency_id").alias("federal_agency_id")
-        ),
+        agency.select(F.col("agency_id").alias("federal_agency_id")),
         "federal_agency_id",
-        "left_anti"
+        "left_anti",
     )
     .count()
 )

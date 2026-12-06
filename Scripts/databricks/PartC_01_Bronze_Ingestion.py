@@ -1,13 +1,16 @@
 # Databricks notebook source
 
+import json
+import re
+
+from pyspark.sql import functions as F
+
 # ============================================================
 # CNDE Part C - Bronze Ingestion Pipeline
 # Source Snapshot: 2026-11-24
 # Target: workspace.cnde_bronze
 # ============================================================
 
-import json
-from pyspark.sql import functions as F
 
 # ============================================================
 # STEP 1 - Configuration
@@ -17,21 +20,13 @@ BASE = "/Volumes/workspace/cnde_bronze/raw_files"
 BRONZE = "workspace.cnde_bronze"
 BATCH_DATE = "2026-11-24"
 
-STATIONS_FILE = (
-    f"{BASE}/raw_2026-11-24_afdc_stations_stations.json.gz"
-)
+STATIONS_FILE = f"{BASE}/raw_2026-11-24_afdc_stations_stations.json.gz"
 
-REGISTRATIONS_FILE = (
-    f"{BASE}/raw_2026-11-24_afdc_registrations_registrations.csv"
-)
+REGISTRATIONS_FILE = f"{BASE}/raw_2026-11-24_afdc_registrations_registrations.csv"
 
-PRICES_FILE = (
-    f"{BASE}/raw_2026-11-24_eia_prices_retail_sales.json.gz"
-)
+PRICES_FILE = f"{BASE}/raw_2026-11-24_eia_prices_retail_sales.json.gz"
 
-MANIFEST_FILE = (
-    f"{BASE}/20261124T504Z.json"
-)
+MANIFEST_FILE = f"{BASE}/20261124T504Z.json"
 
 print("STEP 1: Configuration completed.")
 
@@ -52,25 +47,14 @@ for f in files:
 # Compare filenames instead of full paths
 # This avoids dbfs:/ vs /Volumes/ path mismatches.
 
-available = {
-    f.name.rstrip("/")
-    for f in files
-}
+available = {f.name.rstrip("/") for f in files}
 
-required_files = [
-    STATIONS_FILE,
-    REGISTRATIONS_FILE,
-    PRICES_FILE,
-    MANIFEST_FILE
-]
+required_files = [STATIONS_FILE, REGISTRATIONS_FILE, PRICES_FILE, MANIFEST_FILE]
 
 for path in required_files:
-
     filename = path.split("/")[-1]
 
-    assert filename in available, (
-        f"Missing file: {filename}"
-    )
+    assert filename in available, f"Missing file: {filename}"
 
     print("FOUND:", filename)
 
@@ -83,19 +67,11 @@ print("\nAll required files verified.")
 
 print("\nSTEP 3: Reading ingestion manifest...")
 
-manifest_text = dbutils.fs.head(
-    MANIFEST_FILE,
-    100000
-)
+manifest_text = dbutils.fs.head(MANIFEST_FILE, 100000)
 
 manifest = json.loads(manifest_text)
 
-print(
-    json.dumps(
-        manifest,
-        indent=2
-    )[:12000]
-)
+print(json.dumps(manifest, indent=2)[:12000])
 
 print("\nManifest loaded successfully.")
 
@@ -109,37 +85,18 @@ print("\nSTEP 4: Loading raw stations...")
 # JSON file contains a fuel_stations array.
 # Spark automatically handles .gz compression.
 
-stations_document = (
-    spark.read
-    .option("multiLine", "true")
-    .json(STATIONS_FILE)
-)
+stations_document = spark.read.option("multiLine", "true").json(STATIONS_FILE)
 
-assert "fuel_stations" in stations_document.columns, (
-    "Missing fuel_stations array"
-)
+assert "fuel_stations" in stations_document.columns, "Missing fuel_stations array"
 
-stations_raw = (
-    stations_document
-    .select(
-        F.explode("fuel_stations").alias("station")
-    )
-    .select(
-        F.col("station.id")
-            .cast("string")
-            .alias("raw_station_id"),
-
-        F.to_json(
-            F.col("station")
-        ).alias("raw_json")
-    )
+stations_raw = stations_document.select(F.explode("fuel_stations").alias("station")).select(
+    F.col("station.id").cast("string").alias("raw_station_id"),
+    F.to_json(F.col("station")).alias("raw_json"),
 )
 
 stations_count = stations_raw.count()
 
-assert stations_count > 0, (
-    "Raw stations table is empty"
-)
+assert stations_count > 0, "Raw stations table is empty"
 
 print("Raw stations:", stations_count)
 
@@ -151,22 +108,19 @@ print("Raw stations:", stations_count)
 print("\nSTEP 5: Loading raw registrations...")
 
 registrations_raw = (
-    spark.read
-    .option("header", "true")
+    spark.read.option("header", "true")
     .option("multiLine", "true")
     .option("escape", '"')
     .csv(REGISTRATIONS_FILE)
 )
 
-assert {"State", "year"}.issubset(
-    set(registrations_raw.columns)
-), "Unexpected registration CSV columns"
+assert {"State", "year"}.issubset(set(registrations_raw.columns)), (
+    "Unexpected registration CSV columns"
+)
 
 registrations_count = registrations_raw.count()
 
-assert registrations_count > 0, (
-    "Raw registrations table is empty"
-)
+assert registrations_count > 0, "Raw registrations table is empty"
 
 print("Raw registrations:", registrations_count)
 
@@ -177,25 +131,15 @@ print("Raw registrations:", registrations_count)
 
 print("\nSTEP 6: Loading raw electricity prices...")
 
-prices_raw = (
-    spark.read
-    .option("multiLine", "true")
-    .json(PRICES_FILE)
-)
+prices_raw = spark.read.option("multiLine", "true").json(PRICES_FILE)
 
-assert {
-    "stateid",
-    "period",
-    "price"
-}.issubset(
-    set(prices_raw.columns)
-), "Unexpected electricity price columns"
+assert {"stateid", "period", "price"}.issubset(set(prices_raw.columns)), (
+    "Unexpected electricity price columns"
+)
 
 prices_count = prices_raw.count()
 
-assert prices_count > 0, (
-    "Raw electricity prices table is empty"
-)
+assert prices_count > 0, "Raw electricity prices table is empty"
 
 print("Raw electricity prices:", prices_count)
 
@@ -206,39 +150,21 @@ print("Raw electricity prices:", prices_count)
 
 print("\nSTEP 7: Adding ingestion metadata...")
 
+
 def add_metadata(df, source_path):
 
     return (
-        df
-        .withColumn(
-            "_source_path",
-            F.lit(source_path)
-        )
-        .withColumn(
-            "_batch_date",
-            F.lit(BATCH_DATE)
-        )
-        .withColumn(
-            "_ingested_at",
-            F.current_timestamp()
-        )
+        df.withColumn("_source_path", F.lit(source_path))
+        .withColumn("_batch_date", F.lit(BATCH_DATE))
+        .withColumn("_ingested_at", F.current_timestamp())
     )
 
 
-bronze_stations = add_metadata(
-    stations_raw,
-    STATIONS_FILE
-)
+bronze_stations = add_metadata(stations_raw, STATIONS_FILE)
 
-bronze_registrations = add_metadata(
-    registrations_raw,
-    REGISTRATIONS_FILE
-)
+bronze_registrations = add_metadata(registrations_raw, REGISTRATIONS_FILE)
 
-bronze_prices = add_metadata(
-    prices_raw,
-    PRICES_FILE
-)
+bronze_prices = add_metadata(prices_raw, PRICES_FILE)
 
 print("Metadata added successfully.")
 
@@ -252,7 +178,6 @@ print("Metadata added successfully.")
 # STEP 8 - Normalize Columns and Create Bronze Delta Tables
 # ============================================================
 
-import re
 
 print("\nSTEP 8: Creating Bronze Delta Tables...")
 
@@ -263,7 +188,6 @@ def normalize_columns(df):
     new_names = []
 
     for old_name in df.columns:
-
         name = old_name.strip().lower()
 
         name = re.sub(r"[^a-z0-9_]", "_", name)
@@ -293,35 +217,21 @@ def save_bronze(df, table_name):
         print(f"SKIPPED - Already exists: {full_name}")
         return
 
-    (
-        df.write
-        .format("delta")
-        .mode("append")
-        .saveAsTable(full_name)
-    )
+    (df.write.format("delta").mode("append").saveAsTable(full_name))
 
     print(f"CREATED: {full_name}")
 
 
 # Stations already have valid column names
-save_bronze(
-    bronze_stations,
-    "bronze_stations"
-)
+save_bronze(bronze_stations, "bronze_stations")
 
 
 # Normalize registration column names
-save_bronze(
-    normalize_columns(bronze_registrations),
-    "bronze_registrations"
-)
+save_bronze(normalize_columns(bronze_registrations), "bronze_registrations")
 
 
 # Normalize electricity price column names
-save_bronze(
-    normalize_columns(bronze_prices),
-    "bronze_prices"
-)
+save_bronze(normalize_columns(bronze_prices), "bronze_prices")
 
 print("\nSTEP 8 completed.")
 
@@ -332,27 +242,18 @@ print("\nSTEP 8 completed.")
 
 print("\nSTEP 9: Validating Bronze Tables...")
 
-tables = [
-    "bronze_stations",
-    "bronze_registrations",
-    "bronze_prices"
-]
+tables = ["bronze_stations", "bronze_registrations", "bronze_prices"]
 
 for table in tables:
-
     full_name = f"{BRONZE}.{table}"
 
     df = spark.table(full_name)
 
     count = df.count()
 
-    assert count > 0, (
-        f"{table} is empty"
-    )
+    assert count > 0, f"{table} is empty"
 
-    print(
-        f"{table}: {count:,} rows"
-    )
+    print(f"{table}: {count:,} rows")
 
 
 # ============================================================
@@ -369,12 +270,8 @@ print("Target schema:", BRONZE)
 print("\nCreated or verified tables:")
 
 for table in tables:
-    print(
-        f"- {BRONZE}.{table}"
-    )
+    print(f"- {BRONZE}.{table}")
 
 print("\nBronze validation: PASSED")
 
 print("\nExisting Silver and Gold tables were not modified.")
-
-
