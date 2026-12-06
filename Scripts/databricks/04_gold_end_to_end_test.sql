@@ -32,7 +32,9 @@ annual_ev AS (
         SUM(vr.vehicle_count) AS plug_in_evs
     FROM workspace.cnde_silver_rebuilt.vehicle_registration vr
     -- Fuel IDs defined in Part A reference.py: 1=EV, 2=PHEV
-    WHERE vr.fuel_type_id IN (1, 2)
+    JOIN workspace.cnde_silver_rebuilt.vehicle_fuel_type ft
+        ON vr.fuel_type_id = ft.fuel_type_id
+    WHERE ft.is_plug_in = TRUE
       AND vr.year IN (2022, 2025)
     GROUP BY vr.state_code, vr.year
 ),
@@ -93,7 +95,7 @@ base AS (
         END AS growth_cagr,
         c.price_cents_kwh_12m,
         c.months_with_price
-    FROM workspace.cnde_bronze.bronze_state st
+    FROM workspace.cnde_silver_rebuilt.state st
     LEFT JOIN supply s ON st.state_code = s.state_code
     LEFT JOIN demand d ON st.state_code = d.state_code
     LEFT JOIN cost c ON st.state_code = c.state_code
