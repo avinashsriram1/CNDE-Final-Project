@@ -40,7 +40,11 @@ The reproducible `PartC_02_Bronze_to_Silver.py` Notebook implements Spark transf
 
 **Referential integrity:** All six tested anti-join counts were zero: orphan ports, orphan connectors, orphan relation sources, orphan relation targets, orphan network IDs, and orphan federal agency IDs. Every rebuilt table had expected unique composite keys and no null key values.
 
-**Important coverage limit:** Connector and relation records were validated for their counts, unique keys, and references, but **not yet bidirectionally reconciled field-for-field against the clean CSV snapshot**. Similarly, `ev_network` and `federal_agency` require complete field-by-field snapshot comparison. Those are documented as follow-up QA, not asserted complete.
+
+**Bridge-table reconciliation:** The reconstructed `station_connector` (103,852 rows) and `station_relation` (1,088 rows) tables were compared against Part A's dated clean CSV snapshot (`2026-11-26`) using bidirectional `exceptAll`. Both returned 0 differences in either direction. Full key-field reconciliation: PASS.
+
+**Remaining coverage:** `ev_network` and `federal_agency` still require full field-by-field comparison. Independent reference-dimension sourcing and clean-workspace reproducibility also remain outstanding.
+
 
 ## 3. Gold scoring and end-to-end agreement
 
