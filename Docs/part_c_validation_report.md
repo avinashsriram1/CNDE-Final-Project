@@ -80,8 +80,9 @@ The reproducible `PartC_02_Bronze_to_Silver.py` Notebook implements Spark transf
 
 - `Scripts/databricks/PartC_01_Bronze_Ingestion.py` — source file verification, manifest, raw parsing, Bronze table creation.
 - `Scripts/databricks/PartC_02_Bronze_to_Silver.py` — raw-to-clean transformation, reconstructed Silver Delta tables, referential validation.
-- `Scripts/databricks/03_gold_gap_score.sql` — original Gold calculation (current branch filename may include ` (1)`).
+- `Scripts/databricks/03_gold_gap_score.sql` — original Gold calculation.
 - `Scripts/databricks/04_gold_end_to_end_test.sql` — reconstructed Gold plus full bidirectional `EXCEPT ALL` comparison.
 - `Scripts/databricks/05_validation.sql` — compact, read-only repeatable checks accompanying this report.
+- `Scripts/databricks/06_reference_dimensions.sql` — state and vehicle fuel type dimensions sourced from Part A clean CSVs.
 
 **Safety:** SQL using `CREATE OR REPLACE TABLE` can replace the named Gold output; do not run the original Gold creation script against a table with changes unless approved. Rebuilt outputs are intentionally in separate schema/table names.
