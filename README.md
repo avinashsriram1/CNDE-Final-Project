@@ -53,7 +53,7 @@ Parts were assigned by random draw at kickoff (11/18). Each member commits their
 
 | Part | Layer | Owner | Reviews PRs of |
 |---|---|---|---|
-| A | Data Acquisition and Quality | _TBD_ | B |
+| A | Data Acquisition and Quality | Norah Alshahrani | B |
 | B | Operational Store and Business Framing | _TBD_ | C |
 | C | Lakehouse and Gap Analytics | Zhehao (Jack) Zhang | D |
 | D | DevOps and Visual Delivery | _TBD_ | A |
@@ -81,6 +81,71 @@ ruff check . && ruff format --check . && pytest
 ## Reproduction (end to end)
 
 *TBD (W2-11, Part D).* Will cover: prerequisites and free accounts, `docker compose` one-command run (ingest → GCS → MySQL load → tests), Databricks notebook order, Tableau connection, and expected row counts. Verified by two fresh-clone tests (12/5, 12/8).
+
+### Part A: Data Acquisition and Quality
+
+**Owner:** Norah Alshahrani. **Category 2:** acquisition, profiling, hygiene, governance, EDA.
+
+**Sources (3)**
+
+| Source | How | Schedule |
+|---|---|---|
+| NREL/NLR Alternative Fuel Stations API (electric stations, all statuses) | REST API, `Scripts/ingestion/stations.py` | Every Monday |
+| EIA API v2, electricity retail sales (price by state and month) | REST API with paging, `Scripts/ingestion/prices.py` | 3rd of each month |
+| AFDC vehicle registration counts by state, 2016–2025 | Web scrape of yearly HTML tables, `Scripts/ingestion/registrations.py` | 3rd of each month |
+
+**1. Automated ingestion (GitHub Actions)**
+
+- Workflow: `.github/workflows/ingest.yml`. It runs on the schedule above, or by hand: **Actions → ingest → Run workflow**.
+- Login to Google Cloud is keyless (Workload Identity Federation). API keys are stored only in GitHub Secrets: `NREL_API_KEY`, `EIA_API_KEY`, `GCS_BUCKET`, `WIF_PROVIDER`, `WIF_SERVICE_ACCOUNT`.
+- Error handling: retries with backoff on HTTP 429/5xx, minimum row checks per source, EIA row-count check against the API total; a failed source marks the run as failed.
+- Output (raw zone, never edited): `gs://cnde-ev-raw-group3/raw/YYYY-MM-DD/<source>/` plus a run manifest `raw/YYYY-MM-DD/_manifest/<run_id>.json` (row counts, start/finish times, status, SHA-256 of each file).
+
+Run locally instead (from the repo root):
+
+```bash
+cp Docker/.env.example Docker/.env    # fill NREL_API_KEY, EIA_API_KEY, GCS_BUCKET
+gcloud auth application-default login
+python -m Scripts.ingestion.run --sources afdc_stations eia_prices afdc_registrations
+```
+
+**2. Cleaning (raw → clean tables)**
+
+```bash
+mkdir raw && gcloud storage cp -r "gs://cnde-ev-raw-group3/raw/*" raw/
+python -m Scripts.common.build_clean --raw-root raw --out-dir clean_out
+gcloud storage cp clean_out/*.csv gs://cnde-ev-raw-group3/clean/latest/
+```
+
+- Uses the newest raw file of each source, so a stations-only Monday run still works.
+- Output: 18 CSV tables that match the OLTP EER, plus `exclusion_log.csv`.
+- **Teammates always read `gs://cnde-ev-raw-group3/clean/latest/`.** Dated copies are kept in `clean/YYYY-MM-DD/`.
+- Main rules (`Scripts/common/cleaning.py`): keep 50 states + DC; remove duplicate stations; empty port count = 0 ports; pad ZIP codes to 5 digits; type dates and numbers; check that state registrations add up to the U.S. total, then drop the total row; drop EIA regional codes; no imputation (empty prices are flagged and excluded). Every removed row is counted in `exclusion_log.csv`. Key and foreign-key checks run before saving.
+- Lineage: every main table has `loaded_run_id`, which points to the `ingestion_run` table built from the run manifests.
+
+**3. Profiling and EDA**
+
+```bash
+python -m Scripts.profiling.profile_raw --raw-root raw --out Docs/profiling_report.md
+```
+
+- Profiling report: [`Docs/profiling_report.md`](Docs/profiling_report.md) (row counts, schema, empty values, sparse columns, duplicate keys).
+- EDA notebook: `Scripts/profiling/PartA_EDA.ipynb` (reads `clean/latest/`); findings in [`Docs/eda_findings.md`](Docs/eda_findings.md).
+
+**4. Governance**
+
+- Phone numbers (`station_phone`) are removed before any file is saved.
+- No key files: GitHub signs in to Google Cloud with Workload Identity Federation; keys live only in GitHub Secrets and the local `Docker/.env` (never committed).
+- Raw data is never changed; each run writes a new dated folder.
+- `afdc.energy.gov/robots.txt` was checked before scraping; the scraper waits 1 second between pages.
+- Bucket access is given per person with IAM roles; the bucket is in `us-central1`.
+
+**5. Known limitations**
+
+- Electricity price uses the **residential** sector as the operating-cost proxy. Commercial rates (EIA sector `COM`) are a next step: add `"COM"` to `EIA_SECTORS` in `Scripts/ingestion/config.py`.
+- The stations API lists only stations that exist today, so charger counts for earlier years are slightly low (closed stations are missing).
+- Registrations changed their counting method in 2021 (biodiesel, CNG) and are rounded to the nearest 100. EV and plug-in hybrid counts are consistent across years.
+
 
 
 ### Databricks Part C Reproduction
@@ -118,7 +183,7 @@ For details, see [Part C Handoff](Docs/part_c_handoff.md) and [Validation Report
 
 ## Teardown and cost
 
-Target spend is $0. After each session: stop containers (`docker compose down`), suspend/stop any Databricks compute, and keep the GCS bucket in us-central1. Final teardown script: `Scripts/deploy/teardown.sh` (*TBD*, Part A).
+Target spend is $0. After each session: stop containers (`docker compose down`), suspend/stop any Databricks compute, and keep the GCS bucket in us-central1. GCS teardown (only after grading): gcloud storage rm -r gs://cnde-ev-raw-group3 (deletes all data).
 
 ## Presentation
 
