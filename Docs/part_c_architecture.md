@@ -54,12 +54,13 @@ The project previously uploaded precleaned Part A CSVs to `workspace.cnde_silver
 1. Create the Unity Catalog schemas `workspace.cnde_bronze`, `workspace.cnde_silver_rebuilt`, and `workspace.cnde_gold`, plus the Bronze Volume.
 2. Upload the three raw source files, manifest, and Part A clean reference CSVs to `/Volumes/workspace/cnde_bronze/raw_files/`.
 3. Run `Scripts/databricks/PartC_01_Bronze_Ingestion.py`. Expected Bronze counts: 91,776 / 520 / 19,158.
-4. Run `Scripts/databricks/PartC_02_Bronze_to_Silver.py` to reconstruct and validate eight core Silver tables (312,252 total rows).
-5. Run `Scripts/databricks/06_reference_dimensions.sql` to create the State (51 rows) and Vehicle Fuel Type (12 rows) reference dimensions.
-6. Run `Scripts/databricks/04_gold_end_to_end_test.sql` to rebuild the 51-state Gold analytical mart.
-7. Run `Scripts/databricks/05_validation.sql`. Expected final bidirectional Gold reconciliation: 0 differences in both directions.
+4. Run `Scripts/databricks/06_reference_dimensions.sql` to create the State (51 rows) and Vehicle Fuel Type (12 rows) reference dimensions.
+5. Run `Scripts/databricks/PartC_02_Bronze_to_Silver.py` to reconstruct and validate eight core Silver tables (312,252 total rows). Old reference-table comparisons are optional.
+6. Run `Scripts/databricks/04_gold_end_to_end_test.sql` to build the 51-state Gold analytical mart.
+7. Run `Scripts/databricks/05_validation.sql` to independently validate the rebuilt output.
+8. Optionally run `Scripts/databricks/07_optional_gold_reconciliation.sql` if the original reference Gold exists (historically 0/0).
 
-**Reproducibility limitation:** Some Silver comparison checks and the final Gold reconciliation still depend on preexisting reference tables. Full execution in a completely fresh workspace has not yet been independently verified.
+**Reproducibility limitation:** Historical benchmark comparisons are optional and require existing reference tables. Full execution in a completely fresh workspace has not yet been independently verified.
 
 
 **Re-run caveat:** Existing rebuilt Silver tables are skipped, so changed transformations require an explicit versioned table or approved rebuild. Avoid treating skip-on-exists as incremental CDC/Delta merge. `CREATE OR REPLACE` Gold statements update their target tables.

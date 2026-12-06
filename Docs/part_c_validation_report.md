@@ -84,5 +84,6 @@ The reproducible `PartC_02_Bronze_to_Silver.py` Notebook implements Spark transf
 - `Scripts/databricks/04_gold_end_to_end_test.sql` — reconstructed Gold plus full bidirectional `EXCEPT ALL` comparison.
 - `Scripts/databricks/05_validation.sql` — compact, read-only repeatable checks accompanying this report.
 - `Scripts/databricks/06_reference_dimensions.sql` — state and vehicle fuel type dimensions sourced from Part A clean CSVs.
+- `Scripts/databricks/07_optional_gold_reconciliation.sql` — optional historical benchmark comparison when the original Gold exists.
 
 **Safety:** SQL using `CREATE OR REPLACE TABLE` can replace the named Gold output; do not run the original Gold creation script against a table with changes unless approved. Rebuilt outputs are intentionally in separate schema/table names.

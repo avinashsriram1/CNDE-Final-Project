@@ -91,10 +91,11 @@ ruff check . && ruff format --check . && pytest
 
 **Execution order:**
 1. `Scripts/databricks/PartC_01_Bronze_Ingestion.py`
-2. `Scripts/databricks/PartC_02_Bronze_to_Silver.py`
-3. `Scripts/databricks/06_reference_dimensions.sql`
+2. `Scripts/databricks/06_reference_dimensions.sql`
+3. `Scripts/databricks/PartC_02_Bronze_to_Silver.py`
 4. `Scripts/databricks/04_gold_end_to_end_test.sql`
 5. `Scripts/databricks/05_validation.sql`
+6. `Scripts/databricks/07_optional_gold_reconciliation.sql` (**optional**, only when the original benchmark Gold exists)
 
 **Validated results:**
 - Bronze: 3 Delta tables.
@@ -107,8 +108,8 @@ ruff check . && ruff format --check . && pytest
 
 **Prerequisites and limitations:**
 - Raw files and Part A reference CSVs must be staged in the Databricks Volume.
-- Some Silver validation cells still require preexisting reference tables.
-- Comparing Gold outputs requires the original reference Gold table.
+- Silver comparisons with previously loaded reference tables are optional.
+- Optional historical Gold comparison requires the original reference Gold table.
 - A completely fresh-workspace reproduction is not yet verified.
 - Tableau integration is owned by Part D.
 

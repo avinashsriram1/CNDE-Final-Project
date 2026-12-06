@@ -81,7 +81,7 @@ for c in fuel_cols:
 assert comparison.filter(mismatch_condition).count() == 0, "State sums do not match US totals"
 
 # Map state names to state codes
-state_lookup = spark.table(f"{BRONZE}.bronze_state").select("state_name", "state_code")
+state_lookup = spark.table("workspace.cnde_silver_rebuilt.state").select("state_name", "state_code")
 
 mapped = states.join(state_lookup, on="state_name", how="left")
 
@@ -122,29 +122,33 @@ print("Vehicle Registration transformation: PASS")
 
 # COMMAND ----------
 
+# Optional baseline reconciliation; independent reconstruction does not require old tables.
+if spark.catalog.tableExists("workspace.cnde_silver.vehicle_registration"):
+    # Compare rebuilt data with existing Silver
+    # Do NOT overwrite existing Silver tables
 
-# Compare rebuilt data with existing Silver
-# Do NOT overwrite existing Silver tables
+    existing = spark.table("workspace.cnde_silver.vehicle_registration")
 
-existing = spark.table("workspace.cnde_silver.vehicle_registration")
+    compare_columns = ["state_code", "year", "fuel_type_id", "vehicle_count"]
 
-compare_columns = ["state_code", "year", "fuel_type_id", "vehicle_count"]
+    rebuilt_data = silver_rebuilt.select(*compare_columns)
+    existing_data = existing.select(*compare_columns)
 
-rebuilt_data = silver_rebuilt.select(*compare_columns)
-existing_data = existing.select(*compare_columns)
+    only_rebuilt = rebuilt_data.exceptAll(existing_data).count()
 
-only_rebuilt = rebuilt_data.exceptAll(existing_data).count()
+    only_existing = existing_data.exceptAll(rebuilt_data).count()
 
-only_existing = existing_data.exceptAll(rebuilt_data).count()
+    print("Rows only in rebuilt Silver:", only_rebuilt)
+    print("Rows only in existing Silver:", only_existing)
 
-print("Rows only in rebuilt Silver:", only_rebuilt)
-print("Rows only in existing Silver:", only_existing)
-
-if only_rebuilt == 0 and only_existing == 0:
-    print("PASS: Bronze-to-Silver matches existing data")
+    if only_rebuilt == 0 and only_existing == 0:
+        print("PASS: Bronze-to-Silver matches existing data")
+    else:
+        print("REVIEW: Differences detected")
 else:
-    print("REVIEW: Differences detected")
-
+    print(
+        "SKIP optional reference reconciliation: workspace.cnde_silver.vehicle_registration not available"
+    )
 
 # COMMAND ----------
 
@@ -158,7 +162,7 @@ else:
 raw_prices = spark.table("workspace.cnde_bronze.bronze_prices")
 
 # Read 51-state reference
-valid_states = spark.table("workspace.cnde_bronze.bronze_state").select("state_code").distinct()
+valid_states = spark.table("workspace.cnde_silver_rebuilt.state").select("state_code").distinct()
 
 # Rename and convert data types
 typed_prices = raw_prices.select(
@@ -211,37 +215,39 @@ print("Electricity Price transformation: PASS")
 
 # COMMAND ----------
 
+# Optional baseline reconciliation; independent reconstruction does not require old tables.
+if spark.catalog.tableExists("workspace.cnde_silver.electricity_price"):
+    # ============================================================
+    # STEP 4 - Electricity Price Reconciliation
+    # ============================================================
 
-# ============================================================
-# STEP 4 - Electricity Price Reconciliation
-# ============================================================
+    existing_prices = spark.table("workspace.cnde_silver.electricity_price")
 
-existing_prices = spark.table("workspace.cnde_silver.electricity_price")
+    def prepare_comparison(df):
+        return df.select(
+            "state_code",
+            F.col("period_month").cast("date").alias("period_month"),
+            "sector_id",
+            F.round(F.col("price_cents_kwh"), 4).alias("price_cents_kwh"),
+        )
 
+    rebuilt = prepare_comparison(silver_prices_rebuilt)
+    existing = prepare_comparison(existing_prices)
 
-def prepare_comparison(df):
-    return df.select(
-        "state_code",
-        F.col("period_month").cast("date").alias("period_month"),
-        "sector_id",
-        F.round(F.col("price_cents_kwh"), 4).alias("price_cents_kwh"),
+    only_rebuilt = rebuilt.exceptAll(existing).count()
+    only_existing = existing.exceptAll(rebuilt).count()
+
+    print("Rows only in rebuilt Silver:", only_rebuilt)
+    print("Rows only in existing Silver:", only_existing)
+
+    assert only_rebuilt == 0
+    assert only_existing == 0
+
+    print("PASS: Electricity Prices match existing Silver")
+else:
+    print(
+        "SKIP optional reference reconciliation: workspace.cnde_silver.electricity_price not available"
     )
-
-
-rebuilt = prepare_comparison(silver_prices_rebuilt)
-existing = prepare_comparison(existing_prices)
-
-only_rebuilt = rebuilt.exceptAll(existing).count()
-only_existing = existing.exceptAll(rebuilt).count()
-
-print("Rows only in rebuilt Silver:", only_rebuilt)
-print("Rows only in existing Silver:", only_existing)
-
-assert only_rebuilt == 0
-assert only_existing == 0
-
-print("PASS: Electricity Prices match existing Silver")
-
 
 # COMMAND ----------
 
@@ -289,7 +295,7 @@ deduplicated = (
 )
 
 # Keep only 50 US states + DC
-valid_states = spark.table("workspace.cnde_bronze.bronze_state").select("state_code").distinct()
+valid_states = spark.table("workspace.cnde_silver_rebuilt.state").select("state_code").distinct()
 
 station_candidate = deduplicated.join(valid_states, on="state_code", how="inner")
 
@@ -330,53 +336,55 @@ print("Station key validation: PASS")
 
 # COMMAND ----------
 
+# Optional baseline reconciliation; independent reconstruction does not require old tables.
+if spark.catalog.tableExists("workspace.cnde_silver.station"):
+    # ============================================================
+    # STEP 6 - Reconcile Stations and Ports
+    # ============================================================
 
-# ============================================================
-# STEP 6 - Reconcile Stations and Ports
-# ============================================================
+    existing_station = spark.table("workspace.cnde_silver.station")
 
-existing_station = spark.table("workspace.cnde_silver.station")
+    existing_port = spark.table("workspace.cnde_silver.station_port")
 
-existing_port = spark.table("workspace.cnde_silver.station_port")
+    # Compare source-derived station fields
+    station_cols = [
+        "station_id",
+        "station_name",
+        "state_code",
+        "fuel_type_code",
+        "status_code",
+        "access_code",
+    ]
 
-# Compare source-derived station fields
-station_cols = [
-    "station_id",
-    "station_name",
-    "state_code",
-    "fuel_type_code",
-    "status_code",
-    "access_code",
-]
+    a = station_candidate.select(*station_cols)
+    b = existing_station.select(*station_cols)
 
-a = station_candidate.select(*station_cols)
-b = existing_station.select(*station_cols)
+    station_diff_new = a.exceptAll(b).count()
+    station_diff_old = b.exceptAll(a).count()
 
-station_diff_new = a.exceptAll(b).count()
-station_diff_old = b.exceptAll(a).count()
+    # Compare all three port fields
+    port_cols = ["station_id", "level_code", "port_count"]
 
-# Compare all three port fields
-port_cols = ["station_id", "level_code", "port_count"]
+    c = port_candidate.select(*port_cols)
+    d = existing_port.select(*port_cols)
 
-c = port_candidate.select(*port_cols)
-d = existing_port.select(*port_cols)
+    port_diff_new = c.exceptAll(d).count()
+    port_diff_old = d.exceptAll(c).count()
 
-port_diff_new = c.exceptAll(d).count()
-port_diff_old = d.exceptAll(c).count()
+    print("STATION RECONCILIATION")
+    print("Only in rebuilt:", station_diff_new)
+    print("Only in existing:", station_diff_old)
 
-print("STATION RECONCILIATION")
-print("Only in rebuilt:", station_diff_new)
-print("Only in existing:", station_diff_old)
+    print("\nPORT RECONCILIATION")
+    print("Only in rebuilt:", port_diff_new)
+    print("Only in existing:", port_diff_old)
 
-print("\nPORT RECONCILIATION")
-print("Only in rebuilt:", port_diff_new)
-print("Only in existing:", port_diff_old)
-
-if all(x == 0 for x in [station_diff_new, station_diff_old, port_diff_new, port_diff_old]):
-    print("\nPASS: Core Stations and Ports match Silver")
+    if all(x == 0 for x in [station_diff_new, station_diff_old, port_diff_new, port_diff_old]):
+        print("\nPASS: Core Stations and Ports match Silver")
+    else:
+        print("\nREVIEW: Differences need investigation")
 else:
-    print("\nREVIEW: Differences need investigation")
-
+    print("SKIP optional reference reconciliation: workspace.cnde_silver.station not available")
 
 # COMMAND ----------
 
@@ -533,37 +541,41 @@ print("PASS: Network and Agency counts")
 
 # COMMAND ----------
 
+# Optional baseline reconciliation; independent reconstruction does not require old tables.
+if spark.catalog.tableExists("workspace.cnde_silver.station"):
+    # ============================================================
+    # STEP 9 - Validate Station Lookup References
+    # ============================================================
 
-# ============================================================
-# STEP 9 - Validate Station Lookup References
-# ============================================================
+    rebuilt_links = (
+        details.join(
+            network_candidate, details.ev_network == network_candidate.network_code, "left"
+        )
+        .select("station_id", "network_id", F.col("federal_agency.id").alias("federal_agency_id"))
+        .alias("r")
+    )
 
-rebuilt_links = (
-    details.join(network_candidate, details.ev_network == network_candidate.network_code, "left")
-    .select("station_id", "network_id", F.col("federal_agency.id").alias("federal_agency_id"))
-    .alias("r")
-)
+    existing_links = (
+        spark.table("workspace.cnde_silver.station")
+        .select("station_id", "network_id", "federal_agency_id")
+        .alias("e")
+    )
 
-existing_links = (
-    spark.table("workspace.cnde_silver.station")
-    .select("station_id", "network_id", "federal_agency_id")
-    .alias("e")
-)
+    comparison = rebuilt_links.join(existing_links, on="station_id", how="full")
 
-comparison = rebuilt_links.join(existing_links, on="station_id", how="full")
+    mismatches = comparison.filter(
+        ~F.col("r.network_id").eqNullSafe(F.col("e.network_id"))
+        | ~F.col("r.federal_agency_id").eqNullSafe(F.col("e.federal_agency_id"))
+    ).count()
 
-mismatches = comparison.filter(
-    ~F.col("r.network_id").eqNullSafe(F.col("e.network_id"))
-    | ~F.col("r.federal_agency_id").eqNullSafe(F.col("e.federal_agency_id"))
-).count()
+    print("Station lookup ID mismatches:", mismatches)
 
-print("Station lookup ID mismatches:", mismatches)
-
-if mismatches == 0:
-    print("PASS: Station references match Silver")
+    if mismatches == 0:
+        print("PASS: Station references match Silver")
+    else:
+        print("REVIEW: Lookup mapping differs")
 else:
-    print("REVIEW: Lookup mapping differs")
-
+    print("SKIP optional reference reconciliation: workspace.cnde_silver.station not available")
 
 # COMMAND ----------
 
@@ -576,7 +588,8 @@ else:
 
 source = spark.table("workspace.cnde_bronze.bronze_stations")
 
-existing = spark.table("workspace.cnde_silver.station")
+has_reference_station = spark.catalog.tableExists("workspace.cnde_silver.station")
+existing = spark.table("workspace.cnde_silver.station") if has_reference_station else None
 
 
 # Extract a field from the original station JSON
@@ -653,7 +666,43 @@ full = full.join(
 full = full.withColumn("loaded_run_id", F.lit(202611242315041).cast("long"))
 
 # Align source-derived values with the existing schema
-fields = existing.schema.fields
+if has_reference_station:
+    # Preserve exact historical types and column order for the existing benchmark.
+    fields = existing.schema.fields
+else:
+    # Explicit source-derived schema allows an independent first run.
+    # Values originate from Bronze JSON, not the old Silver snapshot.
+    station_types = [
+        ("station_id", "BIGINT"),
+        ("station_name", "STRING"),
+        ("fuel_type_code", "STRING"),
+        ("status_code", "STRING"),
+        ("access_code", "STRING"),
+        ("owner_type_code", "STRING"),
+        ("state_code", "STRING"),
+        ("street_address", "STRING"),
+        ("city", "STRING"),
+        ("zip", "STRING"),
+        ("latitude", "DOUBLE"),
+        ("longitude", "DOUBLE"),
+        ("facility_type", "STRING"),
+        ("maximum_vehicle_class", "STRING"),
+        ("open_date", "DATE"),
+        ("expected_date", "DATE"),
+        ("date_last_confirmed", "DATE"),
+        ("updated_at", "TIMESTAMP"),
+        ("unverified", "BOOLEAN"),
+        ("restricted_access", "BOOLEAN"),
+        ("ev_workplace_charging", "BOOLEAN"),
+        ("access_days_time", "STRING"),
+        ("ev_pricing", "STRING"),
+        ("network_id", "BIGINT"),
+        ("federal_agency_id", "BIGINT"),
+        ("loaded_run_id", "BIGINT"),
+    ]
+    fields = spark.sql(
+        "SELECT " + ", ".join(f"CAST(NULL AS {dtype}) AS `{name}`" for name, dtype in station_types)
+    ).schema.fields
 target_columns = [field.name for field in fields]
 
 missing = set(target_columns) - set(full.columns)
@@ -663,44 +712,48 @@ candidate = full.select(
     *[F.col(field.name).cast(field.dataType).alias(field.name) for field in fields]
 )
 
-# Compare by primary key, field by field
-a = candidate.alias("a")
-b = existing.alias("b")
+if has_reference_station:
+    # Compare by primary key, field by field
+    a = candidate.alias("a")
+    b = existing.alias("b")
 
-joined = a.join(b, F.col("a.station_id") == F.col("b.station_id"), "full")
+    joined = a.join(b, F.col("a.station_id") == F.col("b.station_id"), "full")
 
-checks = [
-    F.sum(F.when(F.col("a.station_id").isNull(), 1).otherwise(0)).alias("only_existing"),
-    F.sum(F.when(F.col("b.station_id").isNull(), 1).otherwise(0)).alias("only_rebuilt"),
-]
+    checks = [
+        F.sum(F.when(F.col("a.station_id").isNull(), 1).otherwise(0)).alias("only_existing"),
+        F.sum(F.when(F.col("b.station_id").isNull(), 1).otherwise(0)).alias("only_rebuilt"),
+    ]
 
-for col_name in target_columns:
-    if col_name == "station_id":
-        continue
+    for col_name in target_columns:
+        if col_name == "station_id":
+            continue
 
-    checks.append(
-        F.sum(
-            F.when(~F.col(f"a.`{col_name}`").eqNullSafe(F.col(f"b.`{col_name}`")), 1).otherwise(0)
-        ).alias(col_name)
-    )
+        checks.append(
+            F.sum(
+                F.when(~F.col(f"a.`{col_name}`").eqNullSafe(F.col(f"b.`{col_name}`")), 1).otherwise(
+                    0
+                )
+            ).alias(col_name)
+        )
 
-results = joined.agg(*checks).first().asDict()
+    results = joined.agg(*checks).first().asDict()
 
-print("FULL STATION RECONCILIATION")
-print("=" * 45)
-print("Compared columns:", len(target_columns))
-print("Rebuilt rows:", candidate.count())
-print("Existing rows:", existing.count())
+    print("FULL STATION RECONCILIATION")
+    print("=" * 45)
+    print("Compared columns:", len(target_columns))
+    print("Rebuilt rows:", candidate.count())
+    print("Existing rows:", existing.count())
 
-differences = {k: v for k, v in results.items() if v is not None and v > 0}
+    differences = {k: v for k, v in results.items() if v is not None and v > 0}
 
-if differences:
-    print("\nFields requiring investigation:")
-    for name, count in differences.items():
-        print(f"  {name}: {count:,}")
+    if differences:
+        print("\nFields requiring investigation:")
+        for name, count in differences.items():
+            print(f"  {name}: {count:,}")
+    else:
+        print("\nPASS: All Station fields match Silver")
 else:
-    print("\nPASS: All Station fields match Silver")
-
+    print("SKIP optional full-station reconciliation: reference Silver not available")
 
 # COMMAND ----------
 

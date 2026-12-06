@@ -1,6 +1,6 @@
 -- CNDE Part C - Read-only validation suite
 -- Target: Databricks SQL Editor / serverless SQL warehouse
--- Prerequisites: both Gold tables and the eight cnde_silver_rebuilt tables exist.
+-- Prerequisites: rebuilt Gold and eight core cnde_silver_rebuilt tables exist.
 
 -- A. Expected Delta table row counts: eight Silver tables
 SELECT 'station' AS table_name, COUNT(*) AS actual, 91750 AS expected
@@ -52,23 +52,7 @@ FROM workspace.cnde_silver_rebuilt.station_port p
 LEFT ANTI JOIN workspace.cnde_silver_rebuilt.station s
   ON p.station_id = s.station_id;
 
--- E. Full row-level Gold agreement; 0 / 0 expected
-WITH rebuilt_only AS (
-  SELECT * FROM workspace.cnde_gold.state_gap_score_rebuilt
-  EXCEPT ALL
-  SELECT * FROM workspace.cnde_gold.state_gap_score
-), original_only AS (
-  SELECT * FROM workspace.cnde_gold.state_gap_score
-  EXCEPT ALL
-  SELECT * FROM workspace.cnde_gold.state_gap_score_rebuilt
-)
-SELECT 'Rebuilt only' AS difference_type, COUNT(*) AS differences
-FROM rebuilt_only
-UNION ALL
-SELECT 'Original only', COUNT(*)
-FROM original_only;
+-- E. Optional benchmark Gold reconciliation is in 07_optional_gold_reconciliation.sql.
 
--- F. Important limitation: matching bridge-table row counts does not establish
--- complete content equality. For a field-by-field reconciliation, load the
--- Part A clean CSV for station_connector and station_relation to a separate
--- Databricks reference schema and run bidirectional EXCEPT ALL on their keys.
+-- F. Full bridge/lookup reference reconciliation is documented in the validation report.
+-- These comparisons use Part A clean CSV snapshots staged in the Volume.

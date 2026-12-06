@@ -67,14 +67,15 @@ ORDER BY gap_score DESC;
 
 1. Prepare the Databricks schemas and Volume. Upload the three raw source files, manifest, and Part A clean reference CSVs to `/Volumes/workspace/cnde_bronze/raw_files/`.
 2. Run `Scripts/databricks/PartC_01_Bronze_Ingestion.py` to create the three Bronze Delta tables.
-3. Run `Scripts/databricks/PartC_02_Bronze_to_Silver.py` to rebuild and validate the eight core Silver tables.
-4. Run `Scripts/databricks/06_reference_dimensions.sql` to create State (51 rows) and Vehicle Fuel Type (12 rows) directly from Part A's clean CSVs.
+3. Run `Scripts/databricks/06_reference_dimensions.sql` to create State (51 rows) and Vehicle Fuel Type (12 rows) directly from Part A's clean CSVs.
+4. Run `Scripts/databricks/PartC_02_Bronze_to_Silver.py` to rebuild and validate the eight core Silver tables. Older reference-table comparisons are optional.
 5. Run `Scripts/databricks/04_gold_end_to_end_test.sql` to recalculate the 51-state Gold Gap Score.
 6. Run `Scripts/databricks/05_validation.sql` to verify the results.
+7. Optionally run `Scripts/databricks/07_optional_gold_reconciliation.sql` when the original benchmark Gold table exists.
 
 **Validated results:** All key checks passed. The final bidirectional Gold reconciliation returned 0/0 differences.
 
-**Remaining dependency:** The Gold comparison requires the existing original Gold table, and some Silver validation cells reference preexisting Silver tables. A completely fresh-workspace reproduction has not yet been tested.
+**Remaining dependency:** Only the optional benchmark comparisons require existing reference tables. A completely fresh-workspace reproduction has not yet been tested.
 
 
 Delta table writes use skip-if-exists snapshot initialization rather than incremental CDC/`MERGE`. Rebuilds after modifying source logic require explicit table versioning/replacement. Do not rerun scripts against shared original tables without reviewing their `CREATE OR REPLACE` targets.
@@ -82,7 +83,7 @@ Delta table writes use skip-if-exists snapshot initialization rather than increm
 ## 4. Open issues and ownership
 
 - **Part D:** select and test Tableau connection/extract route; deliver the final dashboard and document refresh procedure.
-- **Part C follow-up:** All eight core Silver tables have passed their reconciliation checks, and the State/Fuel dimensions are sourced from Part A's clean CSVs. Remaining work is to verify a completely fresh-workspace execution and remove validation dependencies on preexisting reference tables.
+- **Part C follow-up:** All eight core Silver tables have passed their reconciliation checks, and the State/Fuel dimensions are sourced from Part A's clean CSVs. Remaining work is to verify a completely fresh-workspace execution; old reference-table comparisons are optional.
 - **Part C review:** keep raw data and credentials out of GitHub; ensure the notebook code and SQL filenames match README links; inspect PR CI and address format/lint failures before merge.
 - **Part D/reviewer:** validate presentation against actual field definitions; residential electricity prices are a proxy, not commercial charging-station operating expenses. Rankings are state-level guidance, not site-level NPV optimization.
 
@@ -93,6 +94,8 @@ Delta table writes use skip-if-exists snapshot initialization rather than increm
 - `Scripts/databricks/03_gold_gap_score.sql`
 - `Scripts/databricks/04_gold_end_to_end_test.sql`
 - `Scripts/databricks/05_validation.sql`
+- `Scripts/databricks/06_reference_dimensions.sql`
+- `Scripts/databricks/07_optional_gold_reconciliation.sql`
 - `Docs/part_c_architecture.md`
 - `Docs/part_c_olap_model.md`
 - `Docs/part_c_validation_report.md`

@@ -1,6 +1,6 @@
 -- Part C: Gold end-to-end test using the reconstructed Silver Delta tables.
 -- Safe: creates/replaces ONLY state_gap_score_rebuilt, not the original Gold table.
--- The 51-state lookup still uses the verified bronze_state fixture.
+-- State and plug-in fuel lookups come from rebuilt Silver reference dimensions.
 
 --Gold gap score table
 
@@ -166,19 +166,4 @@ SELECT
     COUNT(*) - COUNT(gap_score) AS missing_scores
 FROM workspace.cnde_gold.state_gap_score_rebuilt;
 
--- Full, bidirectional row-level reconciliation with original Gold.
--- Expected: two rows, each reporting differences = 0.
-WITH rebuilt_only AS (
-    SELECT * FROM workspace.cnde_gold.state_gap_score_rebuilt
-    EXCEPT ALL
-    SELECT * FROM workspace.cnde_gold.state_gap_score
-), original_only AS (
-    SELECT * FROM workspace.cnde_gold.state_gap_score
-    EXCEPT ALL
-    SELECT * FROM workspace.cnde_gold.state_gap_score_rebuilt
-)
-SELECT 'Rebuilt only' AS difference_type, COUNT(*) AS differences
-FROM rebuilt_only
-UNION ALL
-SELECT 'Original only' AS difference_type, COUNT(*) AS differences
-FROM original_only;
+-- Optional benchmark reconciliation moved to 07_optional_gold_reconciliation.sql.
