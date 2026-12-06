@@ -1,7 +1,6 @@
 # Data Contract v0 (K3)
 
-**Owner:** Part A. **Status:** DRAFT template, due Thu 11/19, approved by all four before merge.
-**Why it matters:** Parts B, C, and D build against this file and the K4 fixtures instead of waiting for ingestion. After merge, change it only by PR with all owners tagged.
+**Owner:** Part A (Norah Alshahrani). **Status:** early draft (11/19), kept for history. The final schema is the OLTP EER (`Docs/erd.png`) and the 18 clean tables built by `Scripts/common/cleaning.py`; profiling results and cleaning decisions are in `Docs/profiling_report.md`.
 
 Pre-filled items come from our first look at the 2026-11-18 Drive snapshot. Every `verify` must be checked against the actual files before approval. Do not add columns from API docs that are not in the files.
 
