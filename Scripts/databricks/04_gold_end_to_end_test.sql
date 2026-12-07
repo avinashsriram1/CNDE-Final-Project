@@ -2,7 +2,7 @@
 -- Safe: creates/replaces ONLY state_gap_score_rebuilt, not the original Gold table.
 -- State and plug-in fuel lookups come from rebuilt Silver reference dimensions.
 
---Gold gap score table
+-- COM is the primary score. RES measures sensitivity to the cost input.
 
 CREATE OR REPLACE TABLE workspace.cnde_gold.state_gap_score_rebuilt
 USING DELTA
@@ -53,21 +53,20 @@ demand AS (
 latest_month AS (
     SELECT MAX(period_month) AS last_month
     FROM workspace.cnde_silver_rebuilt.electricity_price
-    WHERE sector_id = 'RES'
+    WHERE sector_id IN ('COM', 'RES')
 ),
 
 cost AS (
     SELECT
         p.state_code,
-        AVG(p.price_cents_kwh)
-            AS price_cents_kwh_12m,
-        COUNT(*) AS months_with_price
+        AVG(p.price_cents_kwh) FILTER (WHERE p.sector_id = 'COM') AS com_price,
+        AVG(p.price_cents_kwh) FILTER (WHERE p.sector_id = 'RES') AS res_price,
+        COUNT(p.price_cents_kwh) FILTER (WHERE p.sector_id = 'COM') AS com_months_with_price,
+        COUNT(p.price_cents_kwh) FILTER (WHERE p.sector_id = 'RES') AS res_months_with_price
     FROM workspace.cnde_silver_rebuilt.electricity_price p
     CROSS JOIN latest_month m
-    WHERE p.sector_id = 'RES'
-      AND p.period_month BETWEEN
-          ADD_MONTHS(m.last_month, -11)
-          AND m.last_month
+    WHERE p.sector_id IN ('COM', 'RES')
+      AND p.period_month BETWEEN ADD_MONTHS(m.last_month, -11) AND m.last_month
     GROUP BY p.state_code
 ),
 
@@ -93,8 +92,10 @@ base AS (
                 1.0 / 3.0
             ) - 1
         END AS growth_cagr,
-        c.price_cents_kwh_12m,
-        c.months_with_price
+        c.com_price,
+        c.res_price,
+        COALESCE(c.com_months_with_price, 0) AS com_months_with_price,
+        COALESCE(c.res_months_with_price, 0) AS res_months_with_price
     FROM workspace.cnde_silver_rebuilt.state st
     LEFT JOIN supply s ON st.state_code = s.state_code
     LEFT JOIN demand d ON st.state_code = d.state_code
@@ -109,27 +110,47 @@ percentiles AS (
             AS fast_gap_pct,
         PERCENT_RANK() OVER (ORDER BY growth_cagr)
             AS growth_pct,
-        PERCENT_RANK() OVER (
-            ORDER BY ROUND(price_cents_kwh_12m, 4) ) 
-            AS cost_pct
+        PERCENT_RANK() OVER (ORDER BY ROUND(com_price, 4)) AS com_cost_pct,
+        PERCENT_RANK() OVER (ORDER BY ROUND(res_price, 4)) AS res_cost_pct
     FROM base
 ),
 
 scores AS (
     SELECT *,
         CASE
-            WHEN pressure IS NOT NULL
-             AND fast_gap IS NOT NULL
-             AND growth_cagr IS NOT NULL
-             AND price_cents_kwh_12m IS NOT NULL
+            WHEN pressure IS NOT NULL AND fast_gap IS NOT NULL
+             AND growth_cagr IS NOT NULL AND com_price IS NOT NULL
+             AND com_months_with_price = 12
             THEN 100 * (
                 0.40 * pressure_pct +
                 0.25 * fast_gap_pct +
                 0.25 * growth_pct +
-                0.10 * (1 - cost_pct)
+                0.10 * (1 - com_cost_pct)
             )
-        END AS gap_score
+        END AS score_com,
+        CASE
+            WHEN pressure IS NOT NULL AND fast_gap IS NOT NULL
+             AND growth_cagr IS NOT NULL AND res_price IS NOT NULL
+             AND res_months_with_price = 12
+            THEN 100 * (
+                0.40 * pressure_pct +
+                0.25 * fast_gap_pct +
+                0.25 * growth_pct +
+                0.10 * (1 - res_cost_pct)
+            )
+        END AS score_res
     FROM percentiles
+),
+
+ranked AS (
+    SELECT *,
+        CASE WHEN score_com IS NOT NULL THEN
+            RANK() OVER (ORDER BY score_com DESC NULLS LAST)
+        END AS rank_com,
+        CASE WHEN score_res IS NOT NULL THEN
+            RANK() OVER (ORDER BY score_res DESC NULLS LAST)
+        END AS rank_res
+    FROM scores
 )
 
 SELECT
@@ -143,27 +164,47 @@ SELECT
     ROUND(pressure, 2) AS evs_per_public_port,
     ROUND(fast_gap, 2) AS evs_per_dcfc_port,
     ROUND(growth_cagr * 100, 2) AS growth_cagr_pct,
-    ROUND(price_cents_kwh_12m, 4) AS res_price_12m_cents,
-    months_with_price,
+    ROUND(res_price, 4) AS res_price_12m_cents,
+    com_months_with_price AS months_with_price,
     ROUND(pressure_pct, 4) AS pressure_percentile,
     ROUND(fast_gap_pct, 4) AS fast_gap_percentile,
     ROUND(growth_pct, 4) AS growth_percentile,
-    ROUND(cost_pct, 4) AS cost_percentile,
-    ROUND(gap_score, 2) AS gap_score,
+    ROUND(com_cost_pct, 4) AS cost_percentile,
+    ROUND(score_com, 2) AS gap_score,
     CASE
-        WHEN gap_score IS NULL THEN 'REVIEW MISSING DATA'
-        WHEN gap_score >= 75 THEN 'BUILD NOW'
-        WHEN gap_score >= 50 THEN 'PILOT'
+        WHEN score_com IS NULL THEN 'REVIEW MISSING DATA'
+        WHEN score_com >= 75 THEN 'BUILD NOW'
+        WHEN score_com >= 50 THEN 'PILOT'
         ELSE 'DEPRIORITIZE'
-    END AS decision_gate
-FROM scores;
+    END AS decision_gate,
+    ROUND(com_price, 4) AS com_price_12m_cents,
+    com_months_with_price,
+    res_months_with_price,
+    ROUND(com_cost_pct, 4) AS com_cost_percentile,
+    ROUND(res_cost_pct, 4) AS res_cost_percentile,
+    ROUND(score_com, 2) AS gap_score_com,
+    ROUND(score_res, 2) AS gap_score_res,
+    rank_com,
+    rank_res,
+    rank_res - rank_com AS rank_change,
+    COALESCE(rank_com <= 5 AND rank_res <= 5, FALSE) AS robust_top5,
+    CASE
+        WHEN score_res IS NULL THEN 'REVIEW MISSING DATA'
+        WHEN score_res >= 75 THEN 'BUILD NOW'
+        WHEN score_res >= 50 THEN 'PILOT'
+        ELSE 'DEPRIORITIZE'
+    END AS decision_gate_res
+FROM ranked;
 
 
--- Validate 51 states, unique state codes, and complete scores.
+-- Validate 51 states, unique state codes, and complete scores for both sectors.
 SELECT
     COUNT(*) AS total_states,
     COUNT(DISTINCT state_code) AS unique_states,
-    COUNT(*) - COUNT(gap_score) AS missing_scores
+    COUNT(*) - COUNT(gap_score_com) AS missing_com_scores,
+    COUNT(*) - COUNT(gap_score_res) AS missing_res_scores,
+    COUNT_IF(NOT (gap_score <=> gap_score_com)) AS primary_score_mismatches,
+    COUNT_IF(robust_top5) AS robust_top5_states
 FROM workspace.cnde_gold.state_gap_score_rebuilt;
 
 -- Optional benchmark reconciliation moved to 07_optional_gold_reconciliation.sql.

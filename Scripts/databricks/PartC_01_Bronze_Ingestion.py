@@ -7,7 +7,7 @@ from pyspark.sql import functions as F
 
 # ============================================================
 # CNDE Part C - Bronze Ingestion Pipeline
-# Source Snapshot: 2026-11-24
+# Source snapshots: stations/registrations 2026-11-24, prices 2026-12-06
 # Target: workspace.cnde_bronze
 # ============================================================
 
@@ -24,11 +24,85 @@ STATIONS_FILE = f"{BASE}/raw_2026-11-24_afdc_stations_stations.json.gz"
 
 REGISTRATIONS_FILE = f"{BASE}/raw_2026-11-24_afdc_registrations_registrations.csv"
 
-PRICES_FILE = f"{BASE}/raw_2026-11-24_eia_prices_retail_sales.json.gz"
+PRICES_FILE = f"{BASE}/eia_prices_retail_sales.json.gz"
+PRICES_BATCH_DATE = "2026-12-06"
+EXPECTED_PRICE_COUNTS = {"COM": 19158, "RES": 19158}
 
 MANIFEST_FILE = f"{BASE}/20261124T504Z.json"
 
 print("STEP 1: Configuration completed.")
+
+
+def add_metadata(df, source_path, batch_date=BATCH_DATE):
+
+    return (
+        df.withColumn("_source_path", F.lit(source_path))
+        .withColumn("_batch_date", F.lit(batch_date))
+        .withColumn("_ingested_at", F.current_timestamp())
+    )
+
+
+# Normalize column names for Delta compatibility
+def normalize_columns(df):
+
+    new_names = []
+
+    for old_name in df.columns:
+        name = old_name.strip().lower()
+
+        name = re.sub(r"[^a-z0-9_]", "_", name)
+
+        name = re.sub(r"_+", "_", name).strip("_")
+
+        if not name:
+            raise ValueError(f"Invalid column: {old_name}")
+
+        if name[0].isdigit():
+            name = "col_" + name
+
+        new_names.append(name)
+
+    if len(new_names) != len(set(new_names)):
+        raise ValueError("Duplicate normalized column names")
+
+    return df.toDF(*new_names)
+
+
+def read_bronze_prices():
+    prices_raw = spark.read.option("multiLine", "true").json(PRICES_FILE)
+    required = {"stateid", "period", "sectorid", "price"}
+    assert required.issubset(prices_raw.columns), "Unexpected electricity price columns"
+
+    sector_counts = {
+        row.sectorid: row["count"] for row in prices_raw.groupBy("sectorid").count().collect()
+    }
+    assert sector_counts == EXPECTED_PRICE_COUNTS, (
+        f"Unexpected Bronze price counts: {sector_counts}"
+    )
+
+    print(f"Raw electricity prices for {PRICES_BATCH_DATE}: {sector_counts}")
+    return normalize_columns(add_metadata(prices_raw, PRICES_FILE, PRICES_BATCH_DATE))
+
+
+def refresh_bronze_prices(prices):
+    target = f"{BRONZE}.bronze_prices"
+    if spark.catalog.tableExists(target):
+        existing_columns = spark.table(target).columns
+        # Preserve the metadata names used by existing Bronze notebook versions.
+        for name in ("source_path", "batch_date", "ingested_at"):
+            if f"_{name}" in existing_columns:
+                prices = prices.withColumnRenamed(name, f"_{name}")
+    prices.write.format("delta").mode("overwrite").saveAsTable(target)
+    print(f"Refreshed {target} for {PRICES_BATCH_DATE}")
+
+
+dbutils.widgets.dropdown("prices_only", "false", ["false", "true"])
+if dbutils.widgets.get("prices_only") == "true":
+    refresh_bronze_prices(read_bronze_prices())
+    dbutils.notebook.exit("Bronze electricity prices refreshed")
+
+
+# COMMAND ----------
 
 
 # ============================================================
@@ -124,88 +198,29 @@ assert registrations_count > 0, "Raw registrations table is empty"
 
 print("Raw registrations:", registrations_count)
 
-
-# ============================================================
-# STEP 6 - Read Raw Electricity Prices
-# ============================================================
-
-print("\nSTEP 6: Loading raw electricity prices...")
-
-prices_raw = spark.read.option("multiLine", "true").json(PRICES_FILE)
-
-assert {"stateid", "period", "price"}.issubset(set(prices_raw.columns)), (
-    "Unexpected electricity price columns"
-)
-
-prices_count = prices_raw.count()
-
-assert prices_count > 0, "Raw electricity prices table is empty"
-
-print("Raw electricity prices:", prices_count)
+bronze_prices = read_bronze_prices()
 
 
 # ============================================================
-# STEP 7 - Add Bronze Metadata
+# STEP 6 - Add Bronze Metadata
 # ============================================================
 
-print("\nSTEP 7: Adding ingestion metadata...")
-
-
-def add_metadata(df, source_path):
-
-    return (
-        df.withColumn("_source_path", F.lit(source_path))
-        .withColumn("_batch_date", F.lit(BATCH_DATE))
-        .withColumn("_ingested_at", F.current_timestamp())
-    )
+print("\nSTEP 6: Adding ingestion metadata...")
 
 
 bronze_stations = add_metadata(stations_raw, STATIONS_FILE)
 
 bronze_registrations = add_metadata(registrations_raw, REGISTRATIONS_FILE)
 
-bronze_prices = add_metadata(prices_raw, PRICES_FILE)
-
 print("Metadata added successfully.")
 
 
 # ============================================================
-# STEP 8 - Create Bronze Delta Tables
+# STEP 7 - Create or Refresh Bronze Delta Tables
 # ============================================================
 
 
-# ============================================================
-# STEP 8 - Normalize Columns and Create Bronze Delta Tables
-# ============================================================
-
-
-print("\nSTEP 8: Creating Bronze Delta Tables...")
-
-
-# Normalize column names for Delta compatibility
-def normalize_columns(df):
-
-    new_names = []
-
-    for old_name in df.columns:
-        name = old_name.strip().lower()
-
-        name = re.sub(r"[^a-z0-9_]", "_", name)
-
-        name = re.sub(r"_+", "_", name).strip("_")
-
-        if not name:
-            raise ValueError(f"Invalid column: {old_name}")
-
-        if name[0].isdigit():
-            name = "col_" + name
-
-        new_names.append(name)
-
-    if len(new_names) != len(set(new_names)):
-        raise ValueError("Duplicate normalized column names")
-
-    return df.toDF(*new_names)
+print("\nSTEP 7: Creating or refreshing Bronze Delta tables...")
 
 
 # Save as Delta Tables
@@ -230,17 +245,17 @@ save_bronze(bronze_stations, "bronze_stations")
 save_bronze(normalize_columns(bronze_registrations), "bronze_registrations")
 
 
-# Normalize electricity price column names
-save_bronze(normalize_columns(bronze_prices), "bronze_prices")
+# Replace the electricity snapshot atomically instead of appending another copy.
+refresh_bronze_prices(bronze_prices)
 
-print("\nSTEP 8 completed.")
+print("\nSTEP 7 completed.")
 
 
 # ============================================================
-# STEP 9 - Validate Bronze Tables
+# STEP 8 - Validate Bronze Tables
 # ============================================================
 
-print("\nSTEP 9: Validating Bronze Tables...")
+print("\nSTEP 8: Validating Bronze Tables...")
 
 tables = ["bronze_stations", "bronze_registrations", "bronze_prices"]
 
@@ -257,14 +272,15 @@ for table in tables:
 
 
 # ============================================================
-# STEP 10 - Final Summary
+# STEP 9 - Final Summary
 # ============================================================
 
 print("\n======================================")
 print("CNDE PART C - BRONZE INGESTION COMPLETE")
 print("======================================")
 
-print("Source batch:", BATCH_DATE)
+print("Stations and registrations source batch:", BATCH_DATE)
+print("Electricity price source batch:", PRICES_BATCH_DATE)
 print("Target schema:", BRONZE)
 
 print("\nCreated or verified tables:")

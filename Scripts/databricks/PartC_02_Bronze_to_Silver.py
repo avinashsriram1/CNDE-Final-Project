@@ -7,6 +7,144 @@ from pyspark.sql import functions as F
 from pyspark.sql.types import ArrayType, LongType, StringType, StructField, StructType
 from pyspark.sql.window import Window
 
+# Electricity prices use the December 6 snapshot. Stations and registrations keep their prior lineage.
+PRICE_BATCH_DATE = "2026-12-06"
+# Verified against loaded_run_id in the dated Part A clean electricity_price.csv.
+PRICE_RUN_ID = 202612070307492
+PRICE_SECTOR_COUNTS = {"COM": 15759, "RES": 15757}
+PRICE_ROW_COUNT = sum(PRICE_SECTOR_COUNTS.values())
+PRICE_KEYS = ["state_code", "period_month", "sector_id"]
+PRICE_COLUMNS = [*PRICE_KEYS, "price_cents_kwh", "loaded_run_id"]
+PRICE_CSV = "/Volumes/workspace/cnde_bronze/raw_files/clean_2026-12-06_electricity_price.csv"
+REBUILT_PRICES = "workspace.cnde_silver_rebuilt.electricity_price"
+ORIGINAL_PRICES = "workspace.cnde_silver.electricity_price"
+
+
+def validate_price_snapshot(prices):
+    stats = {
+        row.sector_id: (row.rows, row.jurisdictions)
+        for row in prices.groupBy("sector_id")
+        .agg(F.count("*").alias("rows"), F.countDistinct("state_code").alias("jurisdictions"))
+        .collect()
+    }
+    expected = {sector: (count, 51) for sector, count in PRICE_SECTOR_COUNTS.items()}
+    assert stats == expected, f"Unexpected Silver price counts or coverage: {stats}"
+    invalid = prices.filter(
+        F.col("state_code").isNull()
+        | F.col("period_month").isNull()
+        | (F.dayofmonth("period_month") != 1)
+        | F.col("price_cents_kwh").isNull()
+        | (F.col("price_cents_kwh") <= 0)
+        | ~(F.col("price_cents_kwh") <= 100)
+        | ~F.col("loaded_run_id").eqNullSafe(PRICE_RUN_ID)
+    )
+    assert invalid.count() == 0, "Invalid Silver price values or source run ID"
+    assert prices.select(*PRICE_KEYS).distinct().count() == PRICE_ROW_COUNT, (
+        "Duplicate price keys require review"
+    )
+
+    latest = prices.agg(F.max("period_month").alias("last_month"))
+    coverage = (
+        prices.crossJoin(latest)
+        .where(F.col("period_month").between(F.add_months("last_month", -11), F.col("last_month")))
+        .groupBy("sector_id", "state_code")
+        .count()
+    )
+    assert coverage.filter(F.col("count") == 12).count() == 2 * 51, (
+        "Expected 12 monthly prices for all 51 jurisdictions in both sectors"
+    )
+
+
+def rebuild_electricity_prices():
+    raw_prices = spark.table("workspace.cnde_bronze.bronze_prices")
+    batch_date = "_batch_date" if "_batch_date" in raw_prices.columns else "batch_date"
+    assert raw_prices.filter(~F.col(batch_date).eqNullSafe(PRICE_BATCH_DATE)).count() == 0, (
+        "Unexpected Bronze electricity snapshot date"
+    )
+    valid_states = (
+        spark.table("workspace.cnde_silver_rebuilt.state").select("state_code").distinct()
+    )
+    typed_prices = raw_prices.select(
+        F.trim(F.col("stateid")).alias("state_code"),
+        F.expr("try_cast(concat(period, '-01') AS DATE)").alias("period_month"),
+        F.trim(F.col("sectorid")).alias("sector_id"),
+        F.expr("try_cast(price AS DOUBLE)").alias("price_cents_kwh"),
+    )
+
+    # Remove US total and regional codes before checking the state-level facts.
+    state_prices = typed_prices.join(valid_states, on="state_code", how="inner")
+    assert (
+        state_prices.filter(F.col("period_month").isNull() | F.col("sector_id").isNull()).count()
+        == 0
+    ), "Invalid period or sector"
+
+    clean_prices = state_prices.filter(
+        F.col("sector_id").isin(*PRICE_SECTOR_COUNTS)
+        & F.col("price_cents_kwh").isNotNull()
+        & (F.col("price_cents_kwh") > 0)
+        & (F.col("price_cents_kwh") <= 100)
+    )
+    return clean_prices.withColumn("loaded_run_id", F.lit(PRICE_RUN_ID).cast("long")).select(
+        *PRICE_COLUMNS
+    )
+
+
+def refresh_silver_prices(prices, target):
+    validate_price_snapshot(prices)
+    prices.write.format("delta").mode("overwrite").saveAsTable(target)
+    assert spark.table(target).count() == PRICE_ROW_COUNT, f"Saved row count mismatch: {target}"
+    print(f"Refreshed {target}: {PRICE_ROW_COUNT:,} rows from run {PRICE_RUN_ID}")
+
+
+dbutils.widgets.dropdown(
+    "price_refresh", "full", ["full", "rebuilt_prices_only", "original_prices_only"]
+)
+price_refresh = dbutils.widgets.get("price_refresh")
+if price_refresh == "original_prices_only":
+    original_prices = (
+        spark.read.option("header", "true")
+        .option("enforceSchema", "false")
+        .option("mode", "FAILFAST")
+        .schema(
+            "state_code STRING, period_month DATE, sector_id STRING, price_cents_kwh DOUBLE, loaded_run_id BIGINT"
+        )
+        .csv(PRICE_CSV)
+    )
+    refresh_silver_prices(original_prices, ORIGINAL_PRICES)
+    dbutils.notebook.exit("Original Silver electricity prices refreshed from the dated clean CSV")
+
+silver_prices_rebuilt = rebuild_electricity_prices()
+if price_refresh == "rebuilt_prices_only":
+    refresh_silver_prices(silver_prices_rebuilt, REBUILT_PRICES)
+    dbutils.notebook.exit("Rebuilt Silver electricity prices refreshed from Bronze")
+
+validate_price_snapshot(silver_prices_rebuilt)
+
+
+# COMMAND ----------
+
+
+# Optional comparison with original Silver. See 05_validation.sql for the dated CSV comparison.
+if spark.catalog.tableExists(ORIGINAL_PRICES):
+    existing_prices = spark.table(ORIGINAL_PRICES).select(
+        "state_code",
+        F.col("period_month").cast("date").alias("period_month"),
+        "sector_id",
+        F.col("price_cents_kwh").cast("double").alias("price_cents_kwh"),
+        F.col("loaded_run_id").cast("long").alias("loaded_run_id"),
+    )
+    only_rebuilt = silver_prices_rebuilt.exceptAll(existing_prices).count()
+    only_original = existing_prices.exceptAll(silver_prices_rebuilt).count()
+    print("Price rows only in rebuilt Silver:", only_rebuilt)
+    print("Price rows only in original Silver:", only_original)
+    assert only_rebuilt == 0 and only_original == 0, "Original and rebuilt Silver prices differ"
+else:
+    print(f"SKIP optional price reconciliation: {ORIGINAL_PRICES} not available")
+
+
+# COMMAND ----------
+
+
 # ============================================================
 # CNDE Part C - Bronze to Silver
 # Step 1: Vehicle Registration Transformation
@@ -148,105 +286,6 @@ if spark.catalog.tableExists("workspace.cnde_silver.vehicle_registration"):
 else:
     print(
         "SKIP optional reference reconciliation: workspace.cnde_silver.vehicle_registration not available"
-    )
-
-# COMMAND ----------
-
-
-# ============================================================
-# STEP 3 - Bronze to Silver: Electricity Prices
-# ============================================================
-
-
-# Read Bronze price data
-raw_prices = spark.table("workspace.cnde_bronze.bronze_prices")
-
-# Read 51-state reference
-valid_states = spark.table("workspace.cnde_silver_rebuilt.state").select("state_code").distinct()
-
-# Rename and convert data types
-typed_prices = raw_prices.select(
-    F.trim(F.col("stateid")).alias("state_code"),
-    F.expr("try_cast(concat(period, '-01') AS DATE)").alias("period_month"),
-    F.trim(F.col("sectorid")).alias("sector_id"),
-    F.expr("try_cast(price AS DOUBLE)").alias("price_cents_kwh"),
-)
-
-# Remove US total and regional codes
-state_prices = typed_prices.join(valid_states, on="state_code", how="inner")
-
-# Validate required fields
-assert (
-    state_prices.filter(F.col("period_month").isNull() | F.col("sector_id").isNull()).count() == 0
-), "Invalid period or sector"
-
-# Remove missing and invalid prices
-clean_prices = state_prices.filter(
-    F.col("price_cents_kwh").isNotNull()
-    & (F.col("price_cents_kwh") > 0)
-    & (F.col("price_cents_kwh") <= 100)
-)
-
-# Detect duplicate state-month-sector keys
-keys = ["state_code", "period_month", "sector_id"]
-
-duplicate_rows = clean_prices.count() - clean_prices.dropDuplicates(keys).count()
-
-print("Raw price rows:", raw_prices.count())
-print("Excluded non-state rows:", typed_prices.count() - state_prices.count())
-print("Excluded invalid prices:", state_prices.count() - clean_prices.count())
-print("Duplicate key rows:", duplicate_rows)
-
-# Flag conflicting duplicates instead of
-# silently choosing a record
-assert duplicate_rows == 0, "Duplicate price keys require review"
-
-# Preserve source lineage from Part A
-silver_prices_rebuilt = clean_prices.withColumn(
-    "loaded_run_id", F.lit(202611242315042).cast("long")
-).select("state_code", "period_month", "sector_id", "price_cents_kwh", "loaded_run_id")
-
-print("Rebuilt Silver price rows:", silver_prices_rebuilt.count())
-
-assert silver_prices_rebuilt.count() == 15757
-
-print("Electricity Price transformation: PASS")
-
-
-# COMMAND ----------
-
-# Optional baseline reconciliation; independent reconstruction does not require old tables.
-if spark.catalog.tableExists("workspace.cnde_silver.electricity_price"):
-    # ============================================================
-    # STEP 4 - Electricity Price Reconciliation
-    # ============================================================
-
-    existing_prices = spark.table("workspace.cnde_silver.electricity_price")
-
-    def prepare_comparison(df):
-        return df.select(
-            "state_code",
-            F.col("period_month").cast("date").alias("period_month"),
-            "sector_id",
-            F.round(F.col("price_cents_kwh"), 4).alias("price_cents_kwh"),
-        )
-
-    rebuilt = prepare_comparison(silver_prices_rebuilt)
-    existing = prepare_comparison(existing_prices)
-
-    only_rebuilt = rebuilt.exceptAll(existing).count()
-    only_existing = existing.exceptAll(rebuilt).count()
-
-    print("Rows only in rebuilt Silver:", only_rebuilt)
-    print("Rows only in existing Silver:", only_existing)
-
-    assert only_rebuilt == 0
-    assert only_existing == 0
-
-    print("PASS: Electricity Prices match existing Silver")
-else:
-    print(
-        "SKIP optional reference reconciliation: workspace.cnde_silver.electricity_price not available"
     )
 
 # COMMAND ----------
@@ -766,12 +805,13 @@ REBUILT = "workspace.cnde_silver_rebuilt"
 
 spark.sql(f"CREATE SCHEMA IF NOT EXISTS {REBUILT}")
 
+refresh_silver_prices(silver_prices_rebuilt, REBUILT_PRICES)
+
 # Use DataFrames generated in previous cells
 datasets = [
     ("station", candidate, 91750),
     ("station_port", port_candidate, 93557),
     ("vehicle_registration", silver_rebuilt, 6120),
-    ("electricity_price", silver_prices_rebuilt, 15757),
     ("station_connector", connector_candidate, 103852),
     ("station_relation", relation_candidate, 1088),
 ]
@@ -875,7 +915,7 @@ specs = {
     "station": (91750, ["station_id"]),
     "station_port": (93557, ["station_id", "level_code"]),
     "vehicle_registration": (6120, ["state_code", "year", "fuel_type_id"]),
-    "electricity_price": (15757, ["state_code", "period_month", "sector_id"]),
+    "electricity_price": (PRICE_ROW_COUNT, PRICE_KEYS),
     "station_connector": (103852, ["station_id", "connector_code"]),
     "station_relation": (1088, ["station_id", "related_station_id"]),
     "ev_network": (99, ["network_id"]),

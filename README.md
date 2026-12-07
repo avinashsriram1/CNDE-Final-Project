@@ -27,7 +27,7 @@ CI: GitHub Actions (ruff, pytest, local mysql:8.4 service container, docker buil
 **Operational implementation:** The original PostgreSQL plan was superseded by team decision [D-004](Docs/decisions.md): a populated shared Cloud SQL MySQL 8.4 instance with a local `mysql:8.4` reproduction target. Clean GCS snapshots land in `ev_stage` and are typed/upserted into `ev_oltp` per [D-005](Docs/decisions.md); see the [SQL guide](Scripts/sql/README.md), [OLTP architecture trade-offs](Docs/architecture_tradeoffs.md), and [SQL validation evidence](Docs/validation_results.md). Part B's 05 DML and 06 analytics scripts are in `Scripts/sql/`. Do not run destructive `01_ddl.sql` against the populated shared instance.
 
 
-**Analytical status:** Part C successfully implemented and validated the Databricks Medallion pipeline, including 3 Bronze tables, 8 rebuilt Silver Delta tables, and a 51-state Gold Gap Score. The end-to-end Gold reconciliation returned 0 differences in both directions. See [Part C Architecture](Docs/part_c_architecture.md), [OLAP Model](Docs/part_c_olap_model.md), and [Validation Report](Docs/part_c_validation_report.md). Tableau integration remains pending.
+**Analytical status:** Part C's Databricks Medallion pipeline produces a 51-state Gold Gap Score with commercial electricity as the primary cost input and residential electricity as a sensitivity check. Original and rebuilt Gold returned zero differences in both directions for the current mixed-version inputs. On December 7, 2026, Databricks section H found that both Silver electricity price tables matched the December 6 clean CSV across all 31,516 rows. Full December 6 MySQL reconciliation remains pending. See the [Part C Architecture](Docs/part_c_architecture.md), [OLAP Model](Docs/part_c_olap_model.md), and [Validation Report](Docs/part_c_validation_report.md).
 
 
 ## Repository layout
@@ -153,32 +153,24 @@ python -m Scripts.profiling.profile_raw --raw-root raw --out Docs/profiling_repo
 ### Databricks Part C Reproduction
 
 **Source snapshots:**
-- Raw data: GCS, 2026-11-24
-- Clean reference CSVs: GCS, 2026-11-26
+- Stations and registrations: raw `2026-11-24` and existing clean references from `2026-11-26`.
+- Electricity: raw and clean `2026-12-06`. The clean price rows carry `loaded_run_id = 202612070307492`.
 
 **Execution order:**
 1. `Scripts/databricks/PartC_01_Bronze_Ingestion.py`
 2. `Scripts/databricks/06_reference_dimensions.sql`
 3. `Scripts/databricks/PartC_02_Bronze_to_Silver.py`
-4. `Scripts/databricks/04_gold_end_to_end_test.sql`
+4. `Scripts/databricks/04_gold_end_to_end_test.sql` and `03_gold_gap_score.sql` when the original sources are available
 5. `Scripts/databricks/05_validation.sql`
-6. `Scripts/databricks/07_optional_gold_reconciliation.sql` (**optional**, only when the original benchmark Gold exists)
+6. `Scripts/databricks/07_optional_gold_reconciliation.sql` when both COM/RES Gold tables are available
 
-**Validated results:**
-- Bronze: 3 Delta tables.
-- Silver: 8 core tables (312,252 records) plus 2 reference dimensions.
-- Data quality: primary key, null, and referential integrity checks passed.
-- Silver reconciliation: 0 differences in tested fields.
-- Gold: 51-state Gap Score.
-- Final bidirectional Gold reconciliation: 0/0 differences.
-- GitHub CI: lint-and-test and oltp-load passed.
+**Observed with these inputs:**
+- Bronze electricity: 38,316 rows. Silver electricity: 31,516 rows across 51 jurisdictions per sector.
+- Gold: 51 unique states, no missing COM or RES scores, and four states in both Top 5 lists.
+- Bidirectional Gold reconciliation: zero differences in each direction.
+- Section H: zero Silver-only and CSV-only rows for both Silver price tables.
 
-**Prerequisites and limitations:**
-- Raw files and Part A reference CSVs must be staged in the Databricks Volume.
-- Silver comparisons with previously loaded reference tables are optional.
-- Optional historical Gold comparison requires the original reference Gold table.
-- A completely fresh-workspace reproduction is not yet verified.
-- Tableau integration is owned by Part D.
+Raw and reference files require manual Volume staging. Stations and registrations use the prior snapshot. Full December 6 MySQL reconciliation remains pending, and a fresh-workspace run and Tableau integration remain unverified.
 
 For details, see [Part C Handoff](Docs/part_c_handoff.md) and [Validation Report](Docs/part_c_validation_report.md).
 

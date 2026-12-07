@@ -1,6 +1,8 @@
--- OPTIONAL: Requires the independently established original Gold table.
--- Full, bidirectional row-level reconciliation with original Gold.
--- Expected: two rows, each reporting differences = 0.
+-- OPTIONAL: Run after both Gold tables have the COM/RES schema from scripts 03 and 04.
+-- Full-row EXCEPT ALL includes both scores, ranks, gates, and legacy COM aliases.
+-- EXCEPT ALL aligns columns by position; the two Gold scripts emit the same order.
+-- The December 6 mixed-version run returned zero differences in each direction.
+-- Run 05_validation.sql separately to check coverage and Silver-to-CSV agreement.
 WITH rebuilt_only AS (
     SELECT * FROM workspace.cnde_gold.state_gap_score_rebuilt
     EXCEPT ALL
