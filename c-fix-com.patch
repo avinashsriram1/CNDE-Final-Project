@@ -1,0 +1,1430 @@
+diff --git a/Docs/part_c_architecture.md b/Docs/part_c_architecture.md
+index 7c3b523d57b792be5896007a5637ed9ed68aface..2aff865321b01f0b0a3277498696f1cc31a88eb2 100644
+--- a/Docs/part_c_architecture.md
++++ b/Docs/part_c_architecture.md
+@@ -15,30 +15,30 @@ flowchart TD
+     ETL --> SI[Rebuilt Silver Delta: 8 core tables + 2 reference dimensions]
+     SI --> GO[Gold Delta: state_gap_score_rebuilt, 51 states]
+     GO --> EX[Gold extract or Tableau connector: Part D to confirm]
+-    G --> PA[Part A clean CSV snapshot, 2026-11-26]
++    G --> PA[Part A dated clean CSV snapshots]
+     PA --> MYSQL[Part B Cloud SQL MySQL 8.4 OLTP]
+-    MYSQL -. reconciliation .-> GO
++    MYSQL -. December 6 reconciliation pending .-> GO
+ ```
+ 
+ ## Storage and transformation responsibilities
+ 
+ | Component | Location | Why it exists |
+ |---|---|---|
+-| GCS raw | `gs://cnde-ev-raw-group3/raw/2026-11-24/` | immutable dated source snapshots and manifest |
++| GCS raw | `gs://cnde-ev-raw-group3/raw/` | November 24 stations/registrations and December 6 electricity prices |
+ | Unity Catalog Volume | `/Volumes/workspace/cnde_bronze/raw_files/` | file landing accessible to the Databricks Notebook; holds original `json.gz` and CSV bytes |
+ | Bronze Delta | `workspace.cnde_bronze.bronze_*` | queryable raw rows plus source path/batch/ingestion timestamp |
+ | Silver Delta | `workspace.cnde_silver_rebuilt.*` | typed, deduplicated, normalized facts / bridge tables; assertions on quality and referential integrity |
+ | Gold Delta | `workspace.cnde_gold.state_gap_score_rebuilt` | 51-state decision-support mart built from reconstructed Silver |
+ | OLTP comparison | Cloud SQL MySQL 8.4 (`ev_oltp`) | normalized operational reference, source of Part B 51-state reconciliation CSV |
+ 
+-The project previously uploaded precleaned Part A CSVs to `workspace.cnde_silver` to develop the Gold calculation. The **separately rebuilt** `workspace.cnde_silver_rebuilt` schema now demonstrates a raw-file-based transformation without overwriting that reference snapshot. Full bidirectional Gold `EXCEPT ALL` gave 0 differences in each direction.
++The project previously uploaded precleaned Part A CSVs to `workspace.cnde_silver` to develop the Gold calculation. The independently rebuilt `workspace.cnde_silver_rebuilt` schema reconstructs the price table from Bronze; original Silver loads prices from the dated clean CSV. Each Gold query reads its corresponding Silver facts. Bidirectional Gold `EXCEPT ALL` returned zero differences for the mixed-version inputs.
+ 
+ ## Why Medallion + Delta Lake?
+ 
+ - **Bronze:** preserves an auditable snapshot and the raw JSON content, allowing transformation logic to change without re-querying third-party APIs.
+ - **Silver:** separates ingestion from typed domain logic; wide registrations become long, nested connector data becomes bridges, invalid locations/prices are excluded with traceable counts, and key/reference quality is checked.
+ - **Gold:** deliberately aggregates each domain to the 51-state grain *before* combining it, preventing cross-domain join fanout and producing a small, readable Tableau-ready mart.
+-- **Delta:** table persistence in managed storage, schema enforcement, and atomic writes make reproducible re-runs easier. The current Notebook's `tableExists` → skip behavior is a *snapshot initialization strategy*, not full incremental change-data processing or automatic upsert.
++- **Delta:** table persistence in managed storage, schema enforcement, and atomic writes make reproducible re-runs easier. Bronze and Silver price-only refreshes replace each named Delta snapshot atomically. Other Bronze and rebuilt Silver tables retain skip-if-exists initialization.
+ 
+ ## Trade-offs and constraints
+ 
+@@ -46,21 +46,18 @@ The project previously uploaded precleaned Part A CSVs to `workspace.cnde_silver
+ 2. **Databricks Free Edition:** serverless compute was used for actual Spark SQL/Python execution. Connection to Tableau is still pending under decision log D-002. A Gold CSV/Parquet extract is a reasonable fallback *if the team explicitly chooses and tests it*.
+ 3. **Ingestion from GCS:** the team used browser download/upload into the managed Volume rather than automated cross-cloud credentials/IAM. This is reproducible with documented paths and files but is **not yet an unattended scheduled pipeline**.
+ 4. **State-level grain:** one shared geographic key gives comparable supply/demand/price indicators across all sources; site-selection, charging-session behavior and sub-state equity need new data and are outside the MVP.
+-5. **Price and ranking:** residential cents/kWh is a cost proxy rather than station operating expense. PERCENT_RANK uses equal-weight 51-state universe; tie handling on four-decimal average cost is deliberate to match the Part B reference.
+-6. **Lineage & reproducibility:** the original manifest has `run_id=20261124T231504Z`; a user-uploaded manifest filename was shortened, so the Notebook references its actual Volume filename. SHA-256 of the copies was not verified. State and fuel reference dimensions have been materialized from Part A's clean CSV snapshot, and the bridge and lookup tables have passed their reconciliation checks. A fresh-workspace reproduction and source-file SHA-256 audit remain outstanding.
++5. **Price and ranking:** Commercial cents/kWh is the primary cost proxy. Residential cents/kWh supports sensitivity analysis. Each sector uses the same 12-month window and a separate 51-jurisdiction `PERCENT_RANK` on the four-decimal average prices.
++6. **Lineage & reproducibility:** Stations and registrations remain on the November 24 raw batch (manifest run `20261124T231504Z`) and November 26 clean references. The electricity snapshot dates to December 6, with clean run ID `202612070307492`. Exact Silver price reconciliation to that clean CSV, December 6 MySQL reconciliation, source-file SHA-256 audit, and a fresh-workspace run remain pending.
+ 
+ ## Reproduction order / expected checks
+ 
+ 1. Create the Unity Catalog schemas `workspace.cnde_bronze`, `workspace.cnde_silver_rebuilt`, and `workspace.cnde_gold`, plus the Bronze Volume.
+-2. Upload the three raw source files, manifest, and Part A clean reference CSVs to `/Volumes/workspace/cnde_bronze/raw_files/`.
+-3. Run `Scripts/databricks/PartC_01_Bronze_Ingestion.py`. Expected Bronze counts: 91,776 / 520 / 19,158.
+-4. Run `Scripts/databricks/06_reference_dimensions.sql` to create the State (51 rows) and Vehicle Fuel Type (12 rows) reference dimensions.
+-5. Run `Scripts/databricks/PartC_02_Bronze_to_Silver.py` to reconstruct and validate eight core Silver tables (312,252 total rows). Old reference-table comparisons are optional.
+-6. Run `Scripts/databricks/04_gold_end_to_end_test.sql` to build the 51-state Gold analytical mart.
+-7. Run `Scripts/databricks/05_validation.sql` to independently validate the rebuilt output.
+-8. Optionally run `Scripts/databricks/07_optional_gold_reconciliation.sql` if the original reference Gold exists (historically 0/0).
+-
+-**Reproducibility limitation:** Historical benchmark comparisons are optional and require existing reference tables. Full execution in a completely fresh workspace has not yet been independently verified.
+-
+-
+-**Re-run caveat:** Existing rebuilt Silver tables are skipped, so changed transformations require an explicit versioned table or approved rebuild. Avoid treating skip-on-exists as incremental CDC/Delta merge. `CREATE OR REPLACE` Gold statements update their target tables.
++2. Stage the existing November 24 station and registration files and manifest, and stage the required November 26 clean reference CSVs under the existing filenames in `/Volumes/workspace/cnde_bronze/raw_files/`. Stage the December 6 raw `eia_prices/retail_sales.json.gz` as `eia_prices_retail_sales.json.gz`, and `clean/2026-12-06/electricity_price.csv` as `clean_2026-12-06_electricity_price.csv`.
++3. Run `Scripts/databricks/PartC_01_Bronze_Ingestion.py`. Snapshot counts are 91,776 stations, 520 registration rows and 38,316 price rows.
++4. Run `Scripts/databricks/06_reference_dimensions.sql` to create State (51 rows) and Vehicle Fuel Type (12 rows).
++5. Run `Scripts/databricks/PartC_02_Bronze_to_Silver.py` to reconstruct and validate eight core Silver tables (328,011 rows for these inputs). If an original Silver price table exists, use a matching snapshot for the optional comparison.
++6. Run `Scripts/databricks/04_gold_end_to_end_test.sql` for rebuilt Gold. Run `03_gold_gap_score.sql` when original Silver tables and the original Bronze state fixture are available.
++7. Run `Scripts/databricks/05_validation.sql`. Section H requires the original Silver price table and staged clean price CSV.
++8. Run `Scripts/databricks/07_optional_gold_reconciliation.sql` when both Gold tables use the COM/RES schema.
++
++For an existing workspace, the [price-only refresh](part_c_handoff.md#3-how-to-reproduce-the-part-c-validations) updates electricity without re-running the unrelated transformations.
+diff --git a/Docs/part_c_handoff.md b/Docs/part_c_handoff.md
+index 58c58abab49fa8194db2f96cbcf5fb98a742b4e6..027325873595d020641836b84c6b6f1df219549e 100644
+--- a/Docs/part_c_handoff.md
++++ b/Docs/part_c_handoff.md
+@@ -2,36 +2,35 @@
+ 
+ **Project:** CNDE EV Charging Infrastructure Gap Analysis — Group 3  
+ **Owner:** Zhehao (Jack) Zhang, Part C  
+-**Validated:** 2026-12-05 (US Central)  
+-**Status:** Core Bronze → rebuilt Silver → Gold computation validated; Tableau delivery route not yet verified.
++**Updated:** 2026-12-07 (US Central)
++
++**Status:** Both COM/RES Gold tables agree for the mixed-version inputs. Exact Silver-to-CSV and December 6 MySQL reconciliation are pending.
+ 
+ ## 1. What Part C has delivered
+ 
+-Part C implemented a state-level Medallion pipeline in Databricks Free Edition using Delta Lake. Its raw source snapshot is the dated GCS batch `raw/2026-11-24/`, identified in the manifest by `run_id=20261124T231504Z`. The notebooks ingest source objects manually staged in the Databricks Volume `/Volumes/workspace/cnde_bronze/raw_files/`. There is **no automated cross-cloud ingestion schedule**.
++Part C uses a Delta Lake Medallion pipeline in Databricks Free Edition. Stations and registrations remain on raw `2026-11-24` (manifest run `20261124T231504Z`) and the existing `clean/2026-11-26/` references. Prices use raw `2026-12-06` and Part A's dated `clean/2026-12-06/electricity_price.csv`, whose rows all carry `loaded_run_id = 202612070307492`. Source files are staged manually in `/Volumes/workspace/cnde_bronze/raw_files/`.
+ 
+-| Layer | Table / location | Verified row count |
++| Layer | Table / location | Snapshot row count |
+ |---|---|---:|
+ | Bronze | `workspace.cnde_bronze.bronze_stations` | 91,776 |
+ | Bronze | `workspace.cnde_bronze.bronze_registrations` | 520 |
+-| Bronze | `workspace.cnde_bronze.bronze_prices` | 19,158 |
++| Bronze | `workspace.cnde_bronze.bronze_prices` | 38,316 (19,158 COM + 19,158 RES) |
+ | Silver | `workspace.cnde_silver_rebuilt.station` | 91,750 |
+ | Silver | `workspace.cnde_silver_rebuilt.station_port` | 93,557 |
+ | Silver | `workspace.cnde_silver_rebuilt.vehicle_registration` | 6,120 |
+-| Silver | `workspace.cnde_silver_rebuilt.electricity_price` | 15,757 |
++| Silver | `workspace.cnde_silver_rebuilt.electricity_price` | 31,516 (15,759 COM + 15,757 RES) |
+ | Silver | `workspace.cnde_silver_rebuilt.station_connector` | 103,852 |
+ | Silver | `workspace.cnde_silver_rebuilt.station_relation` | 1,088 |
+ | Silver | `workspace.cnde_silver_rebuilt.ev_network` | 99 |
+ | Silver | `workspace.cnde_silver_rebuilt.federal_agency` | 29 |
+ | Gold | `workspace.cnde_gold.state_gap_score_rebuilt` | 51 states |
+ 
+-The existing comparison mart is `workspace.cnde_gold.state_gap_score`. A bidirectional full-row `EXCEPT ALL` between it and `state_gap_score_rebuilt` returned **0 differences in either direction**. All eight rebuilt Silver tables passed expected-row-count, unique-key and null-key checks; the six tested referential-integrity anti-joins returned zero orphans. The Part B 51-state reconciliation CSV supplied an additional 255 verified aggregate comparisons (zero mismatches).
+-
+-Primary evidence: [`part_c_validation_report.md`](part_c_validation_report.md) and screenshots under [`screenshots/`](screenshots/): `part_c_bronze_validation.png`, `part_c_silver_validation.png`, `part_c_gold_reconciliation.png`.
++The original and rebuilt Gold marts returned zero differences in both directions using full-row `EXCEPT ALL`. The mixed-version run had 51 unique states, no missing COM or RES scores, no primary score mismatches, and four states in the Top 5 under both scenarios. COM ranked Florida (82.7), New Jersey (81.4), Texas (79.1), Nevada (79.0), and Louisiana (76.2) in that order. Florida, New Jersey, Nevada, and Louisiana also made the RES Top 5. Rankings describe this run. See the [validation report](part_c_validation_report.md) for historical evidence and outstanding checks.
+ 
+ ## 2. Output contract for Part D / Tableau
+ 
+ **Grain:** one row per state in the fixed universe of the 50 US states plus DC (51 rows).  
+-**Recommended source for validating raw-to-Gold lineage:** `workspace.cnde_gold.state_gap_score_rebuilt`. The original `state_gap_score` has identical validated output.
++**Recommended source for validating raw-to-Gold lineage:** `workspace.cnde_gold.state_gap_score_rebuilt`. The original `state_gap_score` produced the same rows for the mixed-version run.
+ 
+ Key columns:
+ 
+@@ -43,9 +42,17 @@ Key columns:
+ | `public_ports`, `dcfc_ports` | public L2+DCFC ports, and DCFC ports separately |
+ | `evs_per_public_port`, `evs_per_dcfc_port` | demand-to-supply pressure indicators |
+ | `growth_cagr_pct` | 2022–2025 EV/PHEV CAGR, percent |
+-| `res_price_12m_cents` | average of most recent 12 months' residential cents/kWh (cost proxy) |
+-| `gap_score` | 0–100 composite ranking score; descending is higher priority |
+-| `decision_gate` | `BUILD NOW` (score >= 75), `PILOT` (>= 50), or `DEPRIORITIZE` |
++| `com_price_12m_cents`, `res_price_12m_cents` | commercial and residential average prices over the shared 12-month window |
++| `com_months_with_price`, `res_months_with_price` | monthly observations per scenario |
++| `com_cost_percentile`, `res_cost_percentile` | ascending percentiles of the four-decimal average prices, computed separately |
++| `gap_score_com`, `gap_score_res` | 0–100 scores. COM is primary and RES measures sensitivity |
++| `rank_com`, `rank_res` | descending ranks on unrounded scores, with state code breaking ties |
++| `rank_change` | RES rank minus COM rank. A positive value indicates a better rank under COM |
++| `robust_top5` | true when a state ranks in the Top 5 under both scenarios |
++| `decision_gate`, `decision_gate_res` | COM and RES decisions. `BUILD NOW` at 75+, `PILOT` at 50+, `DEPRIORITIZE` below 50, or `REVIEW MISSING DATA` |
++| `gap_score`, `cost_percentile`, `months_with_price`, `decision_gate` | existing field names now expose the COM outputs |
++
++Both scores use the original weights of 40% charging pressure, 25% fast charging gap, 25% EV growth CAGR, and 10% electricity cost. Computation uses the underlying percentiles at full precision. The displayed scores round to two decimals.
+ 
+ Example Tableau extraction query:
+ 
+@@ -54,10 +61,10 @@ SELECT
+   state_code, state_name, evs_2025,
+   operational_public_stations, public_ports, dcfc_ports,
+   evs_per_public_port, evs_per_dcfc_port,
+-  growth_cagr_pct, res_price_12m_cents,
+-  gap_score, decision_gate
++  growth_cagr_pct, com_price_12m_cents, res_price_12m_cents,
++  gap_score, gap_score_res, rank_com, rank_res, robust_top5, decision_gate
+ FROM workspace.cnde_gold.state_gap_score_rebuilt
+-ORDER BY gap_score DESC;
++ORDER BY rank_com;
+ ```
+ 
+ **Part D integration choice is open:** test the Databricks connector and verify its real result set; if Databricks Free Edition does not support the needed Tableau connection, export the 51-row result as CSV/Parquet and build a Tableau extract, provided the team/course accepts that path. Record the selected route, tested screenshots, data refresh procedure and any licensing/access constraints under [`decisions.md`](decisions.md) D-002. **Do not claim live Tableau connectivity or a working refresh schedule until tested.**
+@@ -65,27 +72,21 @@ ORDER BY gap_score DESC;
+ ## 3. How to reproduce the Part C validations
+ 
+ 
+-1. Prepare the Databricks schemas and Volume. Upload the three raw source files, manifest, and Part A clean reference CSVs to `/Volumes/workspace/cnde_bronze/raw_files/`.
+-2. Run `Scripts/databricks/PartC_01_Bronze_Ingestion.py` to create the three Bronze Delta tables.
+-3. Run `Scripts/databricks/06_reference_dimensions.sql` to create State (51 rows) and Vehicle Fuel Type (12 rows) directly from Part A's clean CSVs.
+-4. Run `Scripts/databricks/PartC_02_Bronze_to_Silver.py` to rebuild and validate the eight core Silver tables. Older reference-table comparisons are optional.
+-5. Run `Scripts/databricks/04_gold_end_to_end_test.sql` to recalculate the 51-state Gold Gap Score.
+-6. Run `Scripts/databricks/05_validation.sql` to verify the results.
+-7. Optionally run `Scripts/databricks/07_optional_gold_reconciliation.sql` when the original benchmark Gold table exists.
+-
+-**Validated results:** All key checks passed. The final bidirectional Gold reconciliation returned 0/0 differences.
+-
+-**Remaining dependency:** Only the optional benchmark comparisons require existing reference tables. A completely fresh-workspace reproduction has not yet been tested.
++For a full reproduction, follow the [architecture run order](part_c_architecture.md#reproduction-order--expected-checks). For the electricity-only update in an existing workspace:
+ 
++1. Stage the December 6 EIA raw file as `eia_prices_retail_sales.json.gz` and the Part A clean `electricity_price.csv` as `clean_2026-12-06_electricity_price.csv` in the Bronze Volume.
++2. Run `PartC_01_Bronze_Ingestion.py` with `prices_only=true` to replace `bronze_prices` in place.
++3. Run `PartC_02_Bronze_to_Silver.py` with `price_refresh=rebuilt_prices_only` to refresh the rebuilt price table from Bronze. When refreshing the original Silver price table, use `price_refresh=original_prices_only` to load it independently from the dated clean CSV. The corresponding schema and rebuilt State reference must already exist as applicable.
++4. Run `03_gold_gap_score.sql` and `04_gold_end_to_end_test.sql` to replace their respective Gold tables. Run `05_validation.sql`, including the exact price check in section H, and `07_optional_gold_reconciliation.sql` with both Gold tables available.
+ 
+-Delta table writes use skip-if-exists snapshot initialization rather than incremental CDC/`MERGE`. Rebuilds after modifying source logic require explicit table versioning/replacement. Do not rerun scripts against shared original tables without reviewing their `CREATE OR REPLACE` targets.
++Each price-only write replaces the named Delta snapshot atomically. Full notebook runs use the default `prices_only=false` and `price_refresh=full`. A fresh-workspace run remains unverified.
+ 
+ ## 4. Open issues and ownership
+ 
+ - **Part D:** select and test Tableau connection/extract route; deliver the final dashboard and document refresh procedure.
+-- **Part C follow-up:** All eight core Silver tables have passed their reconciliation checks, and the State/Fuel dimensions are sourced from Part A's clean CSVs. Remaining work is to verify a completely fresh-workspace execution; old reference-table comparisons are optional.
++- **Part C follow-up:** Confirm exact Silver-to-clean-CSV agreement, reconcile against the December 6 MySQL snapshot, and verify a fresh-workspace run.
+ - **Part C review:** keep raw data and credentials out of GitHub; ensure the notebook code and SQL filenames match README links; inspect PR CI and address format/lint failures before merge.
+-- **Part D/reviewer:** validate presentation against actual field definitions; residential electricity prices are a proxy, not commercial charging-station operating expenses. Rankings are state-level guidance, not site-level NPV optimization.
++- **Part D/reviewer:** validate presentation against actual field definitions; COM retail rates are a proxy for the operator's electricity cost. RES rates support the sensitivity analysis. Rankings guide state-level prioritization.
+ 
+ ## 5. Key source files and documents
+ 
+diff --git a/Docs/part_c_olap_model.md b/Docs/part_c_olap_model.md
+index 25a8e9d36e0bb708a034d108af4cf7ff127a3844..fac3235122897019c64947cbc03650c7f2646523 100644
+--- a/Docs/part_c_olap_model.md
++++ b/Docs/part_c_olap_model.md
+@@ -2,7 +2,7 @@
+ 
+ **Analytical grain:** one state/territory within the locked 50 states + DC universe; 51 rows in the Gold ranking.  
+ **Implementation:** Databricks Unity Catalog, Delta Lake.  
+-**Status:** Databricks Bronze, eight core Silver tables, two reference dimensions, and the 51-state Gold analytical mart have been implemented and validated. Full clean-workspace reproduction and Tableau integration remain pending.
++**Status:** Databricks Bronze, eight core Silver tables, two reference dimensions, and the 51-state Gold analytical mart are implemented. Exact Silver price reconciliation to the December 6 clean CSV, December 6 MySQL reconciliation, a fresh-workspace run, and Tableau integration remain pending.
+ 
+ ## 1. Implemented analytical relationships
+ 
+@@ -70,13 +70,16 @@ erDiagram
+         bigint evs_2025
+         bigint public_ports
+         bigint dcfc_ports
+-        double gap_score
++        double gap_score_com
++        double gap_score_res
++        int rank_com
++        int rank_res
+         string decision_gate
+     }
+ ```
+ 
+ 
+-**Physical vs conceptual:** Ten Delta tables are now materialized in `workspace.cnde_silver_rebuilt`, including eight core Silver tables and two reference dimensions (`state` and `vehicle_fuel_type`). Both reference dimensions are sourced directly from Part A's dated clean CSV snapshot. All eight core tables passed their reconciliation checks, and the rebuilt Gold table uses the two Silver reference dimensions. The complete Kimball Star Schema remains a conceptual extension, not a deployed component.
++**Physical vs conceptual:** Ten Delta tables are now materialized in `workspace.cnde_silver_rebuilt`, including eight core Silver tables and two reference dimensions (`state` and `vehicle_fuel_type`). Both reference dimensions are sourced directly from Part A's dated clean CSV snapshot. The rebuilt Gold table uses both Silver reference dimensions. Exact comparison of the refreshed prices to the December 6 clean CSV is pending. The complete Kimball Star Schema remains a conceptual extension, not a deployed component.
+ `.
+ 
+ ## 2. Row grains and transformations
+@@ -91,19 +94,21 @@ erDiagram
+ | Silver station_connector | one station × connector code | `station_id`, `connector_code` | bridge table, nested array exploded |
+ | Silver station_relation | one station × related station | `station_id`, `related_station_id` | bridge table, validates both ends |
+ | Silver vehicle_registration | one state × year × fuel | `state_code`, `year`, `fuel_type_id` | EV/PHEV demand + growth |
+-| Silver electricity_price | one state × calendar month × sector | `state_code`, `period_month`, `sector_id` | trailing-12-month residential cost proxy |
++| Silver electricity_price | one state × calendar month × sector | `state_code`, `period_month`, `sector_id` | COM primary and RES sensitivity prices |
+ | Gold state_gap_score | one state | `state_code` | 51-state priority scoring mart |
+ 
+ This is a **state-level analytical mart over normalized Silver facts**, not an assertion that a complete surrogate-key Kimball star schema was deployed. The diagram documents implemented logical relationships and the implemented reference dimensions and conceptual relationships.
+ 
+ ## 3. Gold state-ranking calculation
+ 
+-The Gold SQL first separately aggregates supply, demand, and cost to **state grain** so that joining their tables cannot multiply port or registration facts. It computes (i) EVs per public port, (ii) EVs per DCFC port, (iii) 2022→2025 plug-in EV CAGR, (iv) most recent 12-month residential cents/kWh, then applies `PERCENT_RANK` percentiles over 51 states. Higher pressure/fast-gap/growth scores favor building; higher residential cost reduces priority. Thresholds are `BUILD NOW` ≥75, `PILOT` ≥50, `DEPRIORITIZE` otherwise, and missing required inputs are flagged.
++The Gold SQL aggregates supply, demand, and prices to state grain before joining. Both scenarios use the same pressure, fast charging gap, and 2022–2025 EV growth CAGR percentiles with weights of 40%, 25%, and 25%. The remaining 10% uses inverse price percentile, computed independently from the COM and RES averages over the latest 12 months. The cost rank uses four-decimal price means, and the score uses the resulting percentiles at full precision.
+ 
+-**Decision-support scope:** Different states may have similar scores; the metric ranks state-level expansion priorities. It does not locate a charger at a street address, model EV charging utilization, or use commercial operating tariffs.
++COM is the primary score and decision. RES measures sensitivity to electricity cost and has its own score, rank, and gate. A state is robust Top 5 when it ranks in the Top 5 in both scenarios. Gates are `BUILD NOW` at 75 or higher, `PILOT` at 50 or higher, and `DEPRIORITIZE` below 50. Missing required inputs are flagged for review. See the [handoff field contract](part_c_handoff.md#2-output-contract-for-part-d--tableau).
++
++**Decision-support scope:** The mart ranks state-level expansion priorities using retail electricity prices as a proxy for site tariffs.
+ 
+ ## 4. Productionization follow-ups
+ 
+ - State and Vehicle Fuel Type dimensions have been implemented and validated. Remaining productionization work includes fresh-workspace reproducibility testing, optional additional lookup dimensions, and automated source staging.
+ - Consider a star-schema serving mart with explicit `dim_state`, `dim_year`, `dim_charging_level` and state-month / state-year fact summaries if Tableau requires flexible dimensional slicing. These are **proposed**, not currently deployed.
+-- Record lineage and snapshot governance: GCS raw `2026-11-24` ingestion; cleaned Part A snapshot `2026-11-26`; Databricks Bronze/Silver/Gold run dates. Demonstrate source SHA-256 before claiming byte-for-byte provenance.
++- Preserve dated lineage: November 24 raw and November 26 clean references for stations and registrations, December 6 raw and clean for prices (clean run `202612070307492`). Source SHA-256 verification remains pending.
+diff --git a/Docs/part_c_validation_report.md b/Docs/part_c_validation_report.md
+index 8686595e685493d8c39f163fb58fe74811f58820..a5b0640e2c9fe748c4c3ea7a01d8f74130829d62 100644
+--- a/Docs/part_c_validation_report.md
++++ b/Docs/part_c_validation_report.md
+@@ -1,42 +1,44 @@
+ # Part C — Databricks Medallion Validation Report
+ 
+ **Project:** CNDE EV Charging Infrastructure Gap Analysis — Group 3  
+-**Date recorded:** 2026-12-05 (US Central)  
++**Updated:** 2026-12-07 (US Central)
++
+ **Platform:** Databricks Free Edition, Unity Catalog / Delta Lake  
+-**Data lineage:** GCS raw batch `2026-11-24` (`run_id = 20261124T231504Z`); operational comparison is the Part A clean snapshot dated `2026-11-26`, loaded into Cloud SQL MySQL 8.4 for Part B.  
+-**Scope:** Evidence reported from actual Databricks Notebook/SQL outputs and a 51-state cross-check against `Docs/reconciliation_oltp_2026-11-26.csv`. No unobserved runs are claimed.
++**Data lineage:** Stations and registrations remain on raw `2026-11-24` (manifest run `20261124T231504Z`) and their existing `clean/2026-11-26/` references. Electricity alone uses the `2026-12-06` EIA raw snapshot and matching Part A clean CSV. Every row in the dated clean electricity CSV carries `loaded_run_id = 202612070307492`.
++
++**Scope:** Databricks observations below apply to these mixed-version inputs. Exact Silver-to-clean-CSV reconciliation and full reconciliation against the December 6 MySQL snapshot are pending.
+ 
+ ## 1. Raw → Bronze ingestion
+ 
+-Source files were downloaded from `gs://cnde-ev-raw-group3/raw/2026-11-24/`, uploaded unchanged to the Databricks managed Volume `/Volumes/workspace/cnde_bronze/raw_files/`, and read using Spark. The manifest identifies three successful sources and their row counts. The original compressed files remain in the Volume; a file-by-file SHA-256 audit has **not** been performed.
++The source files are staged in `/Volumes/workspace/cnde_bronze/raw_files/`. The existing November manifest applies to the station and registration inputs. The updated prices use `eia_prices_retail_sales.json.gz` with a Bronze batch date of `2026-12-06`, sourced from `gs://cnde-ev-raw-group3/raw/2026-12-06/eia_prices/retail_sales.json.gz`. A file-by-file SHA-256 audit remains pending.
+ 
+-| Source / Bronze Delta table | Raw / persisted rows | Manifest rows | Status |
+-|---|---:|---:|---|
+-| NREL/AFDC stations → `cnde_bronze.bronze_stations` | 91,776 | 91,776 | PASS |
+-| AFDC registrations → `cnde_bronze.bronze_registrations` | 520 | 520 | PASS |
+-| EIA prices → `cnde_bronze.bronze_prices` | 19,158 | 19,158 | PASS |
++| Source / Bronze Delta table | Rows | Snapshot |
++|---|---:|---|
++| NREL/AFDC stations → `cnde_bronze.bronze_stations` | 91,776 | 2026-11-24 |
++| AFDC registrations → `cnde_bronze.bronze_registrations` | 520 | 2026-11-24 |
++| EIA prices → `cnde_bronze.bronze_prices` | 38,316 (19,158 COM + 19,158 RES) | 2026-12-06 |
+ 
+-The original 2016–2025 registration HTML source files are listed in the GCS manifest; the combined `registrations.csv` was used as the Bronze analysis input.
++The November manifest lists the original 2016–2025 registration HTML files. Bronze ingested the combined `registrations.csv`.
+ 
+ ## 2. Bronze → Silver transformations
+ 
+-The reproducible `PartC_02_Bronze_to_Silver.py` Notebook implements Spark transformations and writes rebuilt tables to the separate schema `workspace.cnde_silver_rebuilt` rather than overwriting the verified `workspace.cnde_silver` snapshot.
++The `PartC_02_Bronze_to_Silver.py` notebook writes Bronze-derived facts to `workspace.cnde_silver_rebuilt`. Its separate original-price refresh reads the dated Part A clean CSV into `workspace.cnde_silver.electricity_price`.
+ 
+ | Rebuilt table | Rows | Primary / composite keys | Null keys | Result |
+ |---|---:|---|---:|---|
+ | `station` | 91,750 | 91,750 | 0 | PASS |
+ | `station_port` | 93,557 | 93,557 | 0 | PASS |
+ | `vehicle_registration` | 6,120 | 6,120 | 0 | PASS |
+-| `electricity_price` | 15,757 | 15,757 | 0 | PASS |
++| `electricity_price` | 31,516 | 31,516 | 0 | Counts and keys checked; exact CSV comparison pending |
+ | `station_connector` | 103,852 | 103,852 | 0 | PASS |
+ | `station_relation` | 1,088 | 1,088 | 0 | PASS |
+ | `ev_network` | 99 | 99 | 0 | PASS |
+ | `federal_agency` | 29 | 29 | 0 | PASS |
+-| **Total (eight tables)** | **312,252** | | | |
++| **Total (eight tables)** | **328,011** | | | |
+ 
+-**Observed exclusion / transformation results:** Stations: 91,776 raw → 91,750 retained; 0 duplicate station IDs removed and 26 non-51-state stations excluded. Electricity prices: 19,158 raw → 15,757 retained, with 3,399 non-state/regional rows and 2 invalid price rows excluded, 0 duplicate compound keys. Registrations: 520 wide rows → 510 state-year rows after removing 10 United States aggregates → 6,120 long-grain registration rows (51 states × 10 years × 12 fuels). The United States annual totals matched sums of state values.
++**Observed exclusion / transformation results:** Stations: 91,776 raw → 91,750 retained; 0 duplicate station IDs removed and 26 non-51-state stations excluded. Electricity prices: 38,316 raw → 31,516 retained (15,759 COM and 15,757 RES). Each sector has 51 jurisdictions, with all 12 months present per jurisdiction from October 2025 through September 2026. Registrations: 520 wide rows → 510 state-year rows after removing 10 United States aggregates → 6,120 long-grain registration rows (51 states × 10 years × 12 fuels). The United States annual totals matched sums of state values.
+ 
+-**Business-field reconciliation:** `vehicle_registration` and `electricity_price` were checked using bidirectional `exceptAll`: 0 rows different in either direction; `station_port` was likewise compared by all three fields with 0 differences; `station` was compared against the existing Silver snapshot across all 26 columns, with 0 differences. Network and federal-agency counts and station foreign-key IDs were verified; reference-ID mismatches = 0.
++**Prior-snapshot business-field reconciliation:** `vehicle_registration` and the former RES-only `electricity_price` returned zero differences in both directions; `station_port` was likewise compared by all three fields with 0 differences; `station` was compared against the existing Silver snapshot across all 26 columns, with 0 differences. Network and federal-agency counts and station foreign-key IDs were verified; reference-ID mismatches = 0.
+ 
+ **Referential integrity:** All six tested anti-join counts were zero: orphan ports, orphan connectors, orphan relation sources, orphan relation targets, orphan network IDs, and orphan federal agency IDs. Every rebuilt table had expected unique composite keys and no null key values.
+ 
+@@ -44,46 +46,44 @@ The reproducible `PartC_02_Bronze_to_Silver.py` Notebook implements Spark transf
+ **Bridge-table reconciliation:** The reconstructed `station_connector` (103,852 rows) and `station_relation` (1,088 rows) tables were compared against Part A's dated clean CSV snapshot (`2026-11-26`) using bidirectional `exceptAll`. Both returned 0 differences in either direction. Full key-field reconciliation: PASS.
+ 
+ 
+-**Final Silver reconciliation:** All eight core Silver tables have been validated. Station, ports, registrations, prices, connectors, relations, EV networks, and federal agencies matched their reference datasets, with 0 differences in the tested fields.
+-
+-**Reference dimensions:** State (51 rows) and Vehicle Fuel Type (12 rows) were rebuilt directly from Part A's clean CSV snapshot. Both passed uniqueness, null-key, and bidirectional reconciliation checks.
+-
+-**Final Gold validation:** Recalculated the 51-state Gold table using the rebuilt Silver dimensions. Bidirectional EXCEPT ALL returned 0/0 differences.
+-
+-**Remaining limitation:** A full fresh-workspace reproduction still needs testing. The validation notebooks use preexisting reference tables for some comparisons, and the Gold reconciliation requires the original reference Gold table. Tableau integration remains with Part D.
+-
++**Reference dimensions:** State (51 rows) and Vehicle Fuel Type (12 rows) were rebuilt directly from the November clean snapshot and passed uniqueness, null-key, and bidirectional reconciliation checks.
+ 
++**Open Silver reconciliation:** Run section H of `05_validation.sql` against the staged December 6 clean CSV. Require zero differences in both directions for both original and rebuilt Silver, across state, month, sector, full-precision price, and run ID. An independent local transformation of the December raw file matched all 31,516 rows of the local clean CSV. The deployed Silver comparison is still pending.
+ 
+ ## 3. Gold scoring and end-to-end agreement
+ 
+-- Original Gold: `workspace.cnde_gold.state_gap_score` (51 states, 51 distinct state codes, no missing scores).
+-- Recalculated Gold: `workspace.cnde_gold.state_gap_score_rebuilt`, sourcing rebuilt Silver station, ports, registrations, and electricity prices.
+-- Score formula: `100 × (0.40 × pressure percentile + 0.25 × fast-gap percentile + 0.25 × growth percentile + 0.10 × (1 - cost percentile))` using 51-state ascending `PERCENT_RANK` windows.
+-- Demand = EV + PHEV in 2025; growth = 2022→2025 CAGR; supply = available (`E`), publicly accessible L2 + DCFC ports; cost proxy = average of the most recent 12 monthly residential electricity prices (cents/kWh).
+-- To ensure price ties reproduce the Part B result, the cost percentile sorts by `ROUND(price_cents_kwh_12m, 4)` rather than the unrounded floating-point mean. Michigan's final score is 67.3.
+-- Decision gates: `BUILD NOW` for score ≥75, `PILOT` for ≥50, otherwise `DEPRIORITIZE` (null inputs are flagged for review).
++- `workspace.cnde_gold.state_gap_score` uses original Silver facts and the existing Bronze state fixture. `workspace.cnde_gold.state_gap_score_rebuilt` uses rebuilt Silver facts and reference dimensions.
++- Both score scenarios use `100 × (0.40 × pressure percentile + 0.25 × fast-gap percentile + 0.25 × growth percentile + 0.10 × (1 - cost percentile))`. Pressure uses public L2 + DCFC ports, fast gap uses DCFC ports, and growth uses 2022–2025 EV + PHEV registrations.
++- COM provides the primary cost proxy and RES the sensitivity check, using separate average cents/kWh values and cost percentiles over the same trailing 12 months. The cost rank uses four-decimal average prices to preserve ties. Scores, ranks, and gates use unrounded percentiles. The two rankings break score ties by state code. Gates are `BUILD NOW` at 75 or higher, `PILOT` at 50 or higher, and `DEPRIORITIZE` below 50. Missing inputs are flagged for review.
++- `gap_score`, `cost_percentile`, `months_with_price`, and `decision_gate` expose the COM results. See the [handoff field contract](part_c_handoff.md#2-output-contract-for-part-d--tableau) for the scenario-specific fields.
+ 
+-**Observed full-row, bidirectional Gold `EXCEPT ALL` results:** `Rebuilt only = 0`; `Original only = 0`. The full set of reported Gold output columns therefore agrees between the original and rebuilt Gold tables in this test. Decision-gate distribution: 5 BUILD NOW, 22 PILOT, 24 DEPRIORITIZE.
++**Observed Databricks results for the mixed-version inputs:** 51 rows and 51 distinct state codes, no missing COM or RES scores, zero primary score mismatches, and four states in the Top 5 under both scenarios. Full-row `EXCEPT ALL` across the two Gold tables returned zero differences in each direction.
+ 
+-**Observed OLTP comparison:** Across the 51 state reference rows from `Docs/reconciliation_oltp_2026-11-26.csv`, all 255 checks agreed (operational public station count, public L2+DCFC ports, DCFC ports, 2025 plug-in EVs, and four-decimal trailing-12-month residential cost); 0 mismatches. The exported Top 10 Gold ranking agreed with the saved Part B result: FL, NJ, LA, NV, CO, TX, AZ, DE, WA, MI.
++| COM rank | State | COM score | Top 5 under both scenarios |
++|---:|---|---:|---|
++| 1 | Florida | 82.7 | Yes |
++| 2 | New Jersey | 81.4 | Yes |
++| 3 | Texas | 79.1 | |
++| 4 | Nevada | 79.0 | Yes |
++| 5 | Louisiana | 76.2 | Yes |
+ 
+-## 4. Design limitations and outstanding actions
++These rankings and counts describe the observed run and can change with future inputs. The prior November OLTP comparison against `Docs/reconciliation_oltp_2026-11-26.csv` returned zero mismatches across 255 aggregate checks. That RES-only Gold run reported 5 BUILD NOW, 22 PILOT, and 24 DEPRIORITIZE decisions. Its Top 10 were FL, NJ, LA, NV, CO, TX, AZ, DE, WA, and MI.
+ 
++## 4. Outstanding validation
+ 
+-1. **Reference dimensions:** The `state` (51 rows) and `vehicle_fuel_type` (12 rows) dimensions are now created directly from Part A's dated clean CSV snapshot using `06_reference_dimensions.sql`. Gold uses both rebuilt Silver dimensions. Final bidirectional Gold reconciliation returned 0/0 differences.
+-2. **Reproducibility limitation:** The Bronze and Silver pipelines have been validated, but a completely fresh-workspace execution has not yet been tested. Raw and reference CSV files currently require manual staging in the Databricks Volume. Some Silver validation steps also depend on existing reference tables.
+-3. Databricks Free Edition → Tableau connectivity remains **unverified**; Part D must decide between a live connector and an exported Gold extract, and record the outcome under `Docs/decisions.md` D-002.
+-4. The final PR should include real screenshots of the bronze counts, silver quality checks, and zero-difference Gold reconciliation, as well as the Notebook run order and required GCS file paths.
+-5. A residential retail electricity price is a **cost proxy**, not commercial charging-site operating cost. The score is an explainable state-level prioritization heuristic, not a financial NPV or city/site optimization model.
++1. Confirm exact row-level Silver parity with the dated clean electricity CSV before declaring validation complete.
++2. Reconcile against the December 6 MySQL snapshot. Its newer station and registration inputs must be accounted for when comparing supply, demand, growth, cost, and the resulting scores.
++3. Verify a fresh-workspace run and the manually staged source files. Historical screenshots and CSV exports remain evidence for their captured runs.
++4. Verify the Tableau connection or extract route under decision D-002. The score prioritizes states using average retail rates as a proxy for charging-site tariffs.
+ 
+ ## 5. Evidence locations and reproduction
+ 
+ - `Scripts/databricks/PartC_01_Bronze_Ingestion.py` — source file verification, manifest, raw parsing, Bronze table creation.
+ - `Scripts/databricks/PartC_02_Bronze_to_Silver.py` — raw-to-clean transformation, reconstructed Silver Delta tables, referential validation.
+ - `Scripts/databricks/03_gold_gap_score.sql` — original Gold calculation.
+-- `Scripts/databricks/04_gold_end_to_end_test.sql` — reconstructed Gold plus full bidirectional `EXCEPT ALL` comparison.
++- `Scripts/databricks/04_gold_end_to_end_test.sql` — reconstructed Gold and scenario completeness checks.
+ - `Scripts/databricks/05_validation.sql` — compact, read-only repeatable checks accompanying this report.
+ - `Scripts/databricks/06_reference_dimensions.sql` — state and vehicle fuel type dimensions sourced from Part A clean CSVs.
+-- `Scripts/databricks/07_optional_gold_reconciliation.sql` — optional historical benchmark comparison when the original Gold exists.
++- `Scripts/databricks/07_optional_gold_reconciliation.sql` — optional full-row comparison when both COM/RES Gold tables exist.
+ 
+ **Safety:** SQL using `CREATE OR REPLACE TABLE` can replace the named Gold output; do not run the original Gold creation script against a table with changes unless approved. Rebuilt outputs are intentionally in separate schema/table names.
+diff --git a/README.md b/README.md
+index a0b8a7ae4be07073f8f5999d4d305836eba1c381..d9a2ca10af36173ab75f9e166083f56a2e3bb7c1 100644
+--- a/README.md
++++ b/README.md
+@@ -27,7 +27,7 @@ CI: GitHub Actions (ruff, pytest, local mysql:8.4 service container, docker buil
+ **Operational implementation:** The original PostgreSQL plan was superseded by team decision [D-004](Docs/decisions.md): a populated shared Cloud SQL MySQL 8.4 instance with a local `mysql:8.4` reproduction target. Clean GCS snapshots land in `ev_stage` and are typed/upserted into `ev_oltp` per [D-005](Docs/decisions.md); see the [SQL guide](Scripts/sql/README.md), [OLTP architecture trade-offs](Docs/architecture_tradeoffs.md), and [SQL validation evidence](Docs/validation_results.md). Part B's 05 DML and 06 analytics scripts are in `Scripts/sql/`. Do not run destructive `01_ddl.sql` against the populated shared instance.
+ 
+ 
+-**Analytical status:** Part C successfully implemented and validated the Databricks Medallion pipeline, including 3 Bronze tables, 8 rebuilt Silver Delta tables, and a 51-state Gold Gap Score. The end-to-end Gold reconciliation returned 0 differences in both directions. See [Part C Architecture](Docs/part_c_architecture.md), [OLAP Model](Docs/part_c_olap_model.md), and [Validation Report](Docs/part_c_validation_report.md). Tableau integration remains pending.
++**Analytical status:** Part C's Databricks Medallion pipeline produces a 51-state Gold Gap Score with commercial electricity as the primary cost input and residential electricity as a sensitivity check. Original and rebuilt Gold returned zero differences in both directions for the current mixed-version inputs. Exact Silver-to-CSV and December 6 MySQL reconciliation remain pending. See the [Part C Architecture](Docs/part_c_architecture.md), [OLAP Model](Docs/part_c_olap_model.md), and [Validation Report](Docs/part_c_validation_report.md).
+ 
+ 
+ ## Repository layout
+@@ -153,32 +153,23 @@ python -m Scripts.profiling.profile_raw --raw-root raw --out Docs/profiling_repo
+ ### Databricks Part C Reproduction
+ 
+ **Source snapshots:**
+-- Raw data: GCS, 2026-11-24
+-- Clean reference CSVs: GCS, 2026-11-26
++- Stations and registrations: raw `2026-11-24` and existing clean references from `2026-11-26`.
++- Electricity: raw and clean `2026-12-06`. The clean price rows carry `loaded_run_id = 202612070307492`.
+ 
+ **Execution order:**
+ 1. `Scripts/databricks/PartC_01_Bronze_Ingestion.py`
+ 2. `Scripts/databricks/06_reference_dimensions.sql`
+ 3. `Scripts/databricks/PartC_02_Bronze_to_Silver.py`
+-4. `Scripts/databricks/04_gold_end_to_end_test.sql`
++4. `Scripts/databricks/04_gold_end_to_end_test.sql` and `03_gold_gap_score.sql` when the original sources are available
+ 5. `Scripts/databricks/05_validation.sql`
+-6. `Scripts/databricks/07_optional_gold_reconciliation.sql` (**optional**, only when the original benchmark Gold exists)
+-
+-**Validated results:**
+-- Bronze: 3 Delta tables.
+-- Silver: 8 core tables (312,252 records) plus 2 reference dimensions.
+-- Data quality: primary key, null, and referential integrity checks passed.
+-- Silver reconciliation: 0 differences in tested fields.
+-- Gold: 51-state Gap Score.
+-- Final bidirectional Gold reconciliation: 0/0 differences.
+-- GitHub CI: lint-and-test and oltp-load passed.
+-
+-**Prerequisites and limitations:**
+-- Raw files and Part A reference CSVs must be staged in the Databricks Volume.
+-- Silver comparisons with previously loaded reference tables are optional.
+-- Optional historical Gold comparison requires the original reference Gold table.
+-- A completely fresh-workspace reproduction is not yet verified.
+-- Tableau integration is owned by Part D.
++6. `Scripts/databricks/07_optional_gold_reconciliation.sql` when both COM/RES Gold tables are available
++
++**Observed with these inputs:**
++- Bronze electricity: 38,316 rows. Silver electricity: 31,516 rows across 51 jurisdictions per sector.
++- Gold: 51 unique states, no missing COM or RES scores, and four states in both Top 5 lists.
++- Bidirectional Gold reconciliation: zero differences in each direction.
++
++Raw and reference files require manual Volume staging. Stations and registrations use the prior snapshot, and exact price reconciliation to the December 6 clean CSV and full reconciliation to December 6 MySQL remain pending. A fresh-workspace run and Tableau integration remain open.
+ 
+ For details, see [Part C Handoff](Docs/part_c_handoff.md) and [Validation Report](Docs/part_c_validation_report.md).
+ 
+diff --git a/Scripts/databricks/03_gold_gap_score.sql b/Scripts/databricks/03_gold_gap_score.sql
+index d736046b6d5f48941b2a7bc001fa096b53ac7a75..404d2d8e6a993fb66bcf12648b56e897b16f3d2c 100644
+--- a/Scripts/databricks/03_gold_gap_score.sql
++++ b/Scripts/databricks/03_gold_gap_score.sql
+@@ -1,9 +1,7 @@
+--- Part C: Gold Delta table, using verified cleaned tables.
+--- This is the exact working SQL, including 4-decimal rounding for tied cost percentiles.
+--- It currently uses workspace.cnde_bronze.bronze_state (an uploaded 51-row fixture).
+--- After the production state Silver table exists, update the state source as needed.
+-
+---Gold gap score table
++-- Part C: Original Gold mart using original Silver facts and fuel lookup.
++-- State universe: the existing 51-row workspace.cnde_bronze.bronze_state fixture.
++-- COM is the primary score. RES measures sensitivity to the cost input.
++-- Four-decimal average prices define cost ties before percentile ranking.
+ 
+ CREATE OR REPLACE TABLE workspace.cnde_gold.state_gap_score
+ USING DELTA
+@@ -53,21 +51,20 @@ demand AS (
+ latest_month AS (
+     SELECT MAX(period_month) AS last_month
+     FROM workspace.cnde_silver.electricity_price
+-    WHERE sector_id = 'RES'
++    WHERE sector_id IN ('COM', 'RES')
+ ),
+ 
+ cost AS (
+     SELECT
+         p.state_code,
+-        AVG(p.price_cents_kwh)
+-            AS price_cents_kwh_12m,
+-        COUNT(*) AS months_with_price
++        AVG(p.price_cents_kwh) FILTER (WHERE p.sector_id = 'COM') AS com_price,
++        AVG(p.price_cents_kwh) FILTER (WHERE p.sector_id = 'RES') AS res_price,
++        COUNT(p.price_cents_kwh) FILTER (WHERE p.sector_id = 'COM') AS com_months_with_price,
++        COUNT(p.price_cents_kwh) FILTER (WHERE p.sector_id = 'RES') AS res_months_with_price
+     FROM workspace.cnde_silver.electricity_price p
+     CROSS JOIN latest_month m
+-    WHERE p.sector_id = 'RES'
+-      AND p.period_month BETWEEN
+-          ADD_MONTHS(m.last_month, -11)
+-          AND m.last_month
++    WHERE p.sector_id IN ('COM', 'RES')
++      AND p.period_month BETWEEN ADD_MONTHS(m.last_month, -11) AND m.last_month
+     GROUP BY p.state_code
+ ),
+ 
+@@ -93,8 +90,10 @@ base AS (
+                 1.0 / 3.0
+             ) - 1
+         END AS growth_cagr,
+-        c.price_cents_kwh_12m,
+-        c.months_with_price
++        c.com_price,
++        c.res_price,
++        COALESCE(c.com_months_with_price, 0) AS com_months_with_price,
++        COALESCE(c.res_months_with_price, 0) AS res_months_with_price
+     FROM workspace.cnde_bronze.bronze_state st
+     LEFT JOIN supply s ON st.state_code = s.state_code
+     LEFT JOIN demand d ON st.state_code = d.state_code
+@@ -109,27 +108,45 @@ percentiles AS (
+             AS fast_gap_pct,
+         PERCENT_RANK() OVER (ORDER BY growth_cagr)
+             AS growth_pct,
+-        PERCENT_RANK() OVER (
+-            ORDER BY ROUND(price_cents_kwh_12m, 4) ) 
+-            AS cost_pct
++        PERCENT_RANK() OVER (ORDER BY ROUND(com_price, 4)) AS com_cost_pct,
++        PERCENT_RANK() OVER (ORDER BY ROUND(res_price, 4)) AS res_cost_pct
+     FROM base
+ ),
+ 
+ scores AS (
+     SELECT *,
+         CASE
+-            WHEN pressure IS NOT NULL
+-             AND fast_gap IS NOT NULL
+-             AND growth_cagr IS NOT NULL
+-             AND price_cents_kwh_12m IS NOT NULL
++            WHEN pressure IS NOT NULL AND fast_gap IS NOT NULL
++             AND growth_cagr IS NOT NULL AND com_price IS NOT NULL
++            THEN 100 * (
++                0.40 * pressure_pct +
++                0.25 * fast_gap_pct +
++                0.25 * growth_pct +
++                0.10 * (1 - com_cost_pct)
++            )
++        END AS score_com,
++        CASE
++            WHEN pressure IS NOT NULL AND fast_gap IS NOT NULL
++             AND growth_cagr IS NOT NULL AND res_price IS NOT NULL
+             THEN 100 * (
+                 0.40 * pressure_pct +
+                 0.25 * fast_gap_pct +
+                 0.25 * growth_pct +
+-                0.10 * (1 - cost_pct)
++                0.10 * (1 - res_cost_pct)
+             )
+-        END AS gap_score
++        END AS score_res
+     FROM percentiles
++),
++
++ranked AS (
++    SELECT *,
++        CASE WHEN score_com IS NOT NULL THEN
++            ROW_NUMBER() OVER (ORDER BY score_com DESC NULLS LAST, state_code)
++        END AS rank_com,
++        CASE WHEN score_res IS NOT NULL THEN
++            ROW_NUMBER() OVER (ORDER BY score_res DESC NULLS LAST, state_code)
++        END AS rank_res
++    FROM scores
+ )
+ 
+ SELECT
+@@ -143,17 +160,34 @@ SELECT
+     ROUND(pressure, 2) AS evs_per_public_port,
+     ROUND(fast_gap, 2) AS evs_per_dcfc_port,
+     ROUND(growth_cagr * 100, 2) AS growth_cagr_pct,
+-    ROUND(price_cents_kwh_12m, 4) AS res_price_12m_cents,
+-    months_with_price,
++    ROUND(res_price, 4) AS res_price_12m_cents,
++    com_months_with_price AS months_with_price,
+     ROUND(pressure_pct, 4) AS pressure_percentile,
+     ROUND(fast_gap_pct, 4) AS fast_gap_percentile,
+     ROUND(growth_pct, 4) AS growth_percentile,
+-    ROUND(cost_pct, 4) AS cost_percentile,
+-    ROUND(gap_score, 2) AS gap_score,
++    ROUND(com_cost_pct, 4) AS cost_percentile,
++    ROUND(score_com, 2) AS gap_score,
++    CASE
++        WHEN score_com IS NULL THEN 'REVIEW MISSING DATA'
++        WHEN score_com >= 75 THEN 'BUILD NOW'
++        WHEN score_com >= 50 THEN 'PILOT'
++        ELSE 'DEPRIORITIZE'
++    END AS decision_gate,
++    ROUND(com_price, 4) AS com_price_12m_cents,
++    com_months_with_price,
++    res_months_with_price,
++    ROUND(com_cost_pct, 4) AS com_cost_percentile,
++    ROUND(res_cost_pct, 4) AS res_cost_percentile,
++    ROUND(score_com, 2) AS gap_score_com,
++    ROUND(score_res, 2) AS gap_score_res,
++    rank_com,
++    rank_res,
++    rank_res - rank_com AS rank_change,
++    COALESCE(rank_com <= 5 AND rank_res <= 5, FALSE) AS robust_top5,
+     CASE
+-        WHEN gap_score IS NULL THEN 'REVIEW MISSING DATA'
+-        WHEN gap_score >= 75 THEN 'BUILD NOW'
+-        WHEN gap_score >= 50 THEN 'PILOT'
++        WHEN score_res IS NULL THEN 'REVIEW MISSING DATA'
++        WHEN score_res >= 75 THEN 'BUILD NOW'
++        WHEN score_res >= 50 THEN 'PILOT'
+         ELSE 'DEPRIORITIZE'
+-    END AS decision_gate
+-FROM scores;
++    END AS decision_gate_res
++FROM ranked;
+diff --git a/Scripts/databricks/04_gold_end_to_end_test.sql b/Scripts/databricks/04_gold_end_to_end_test.sql
+index 4a730b012b56250c06c243bd8845af9ea3b69341..3f5a1fbe8e82a9a58e6ae58a636af2d35970a93a 100644
+--- a/Scripts/databricks/04_gold_end_to_end_test.sql
++++ b/Scripts/databricks/04_gold_end_to_end_test.sql
+@@ -2,7 +2,7 @@
+ -- Safe: creates/replaces ONLY state_gap_score_rebuilt, not the original Gold table.
+ -- State and plug-in fuel lookups come from rebuilt Silver reference dimensions.
+ 
+---Gold gap score table
++-- COM is the primary score. RES measures sensitivity to the cost input.
+ 
+ CREATE OR REPLACE TABLE workspace.cnde_gold.state_gap_score_rebuilt
+ USING DELTA
+@@ -53,21 +53,20 @@ demand AS (
+ latest_month AS (
+     SELECT MAX(period_month) AS last_month
+     FROM workspace.cnde_silver_rebuilt.electricity_price
+-    WHERE sector_id = 'RES'
++    WHERE sector_id IN ('COM', 'RES')
+ ),
+ 
+ cost AS (
+     SELECT
+         p.state_code,
+-        AVG(p.price_cents_kwh)
+-            AS price_cents_kwh_12m,
+-        COUNT(*) AS months_with_price
++        AVG(p.price_cents_kwh) FILTER (WHERE p.sector_id = 'COM') AS com_price,
++        AVG(p.price_cents_kwh) FILTER (WHERE p.sector_id = 'RES') AS res_price,
++        COUNT(p.price_cents_kwh) FILTER (WHERE p.sector_id = 'COM') AS com_months_with_price,
++        COUNT(p.price_cents_kwh) FILTER (WHERE p.sector_id = 'RES') AS res_months_with_price
+     FROM workspace.cnde_silver_rebuilt.electricity_price p
+     CROSS JOIN latest_month m
+-    WHERE p.sector_id = 'RES'
+-      AND p.period_month BETWEEN
+-          ADD_MONTHS(m.last_month, -11)
+-          AND m.last_month
++    WHERE p.sector_id IN ('COM', 'RES')
++      AND p.period_month BETWEEN ADD_MONTHS(m.last_month, -11) AND m.last_month
+     GROUP BY p.state_code
+ ),
+ 
+@@ -93,8 +92,10 @@ base AS (
+                 1.0 / 3.0
+             ) - 1
+         END AS growth_cagr,
+-        c.price_cents_kwh_12m,
+-        c.months_with_price
++        c.com_price,
++        c.res_price,
++        COALESCE(c.com_months_with_price, 0) AS com_months_with_price,
++        COALESCE(c.res_months_with_price, 0) AS res_months_with_price
+     FROM workspace.cnde_silver_rebuilt.state st
+     LEFT JOIN supply s ON st.state_code = s.state_code
+     LEFT JOIN demand d ON st.state_code = d.state_code
+@@ -109,27 +110,45 @@ percentiles AS (
+             AS fast_gap_pct,
+         PERCENT_RANK() OVER (ORDER BY growth_cagr)
+             AS growth_pct,
+-        PERCENT_RANK() OVER (
+-            ORDER BY ROUND(price_cents_kwh_12m, 4) ) 
+-            AS cost_pct
++        PERCENT_RANK() OVER (ORDER BY ROUND(com_price, 4)) AS com_cost_pct,
++        PERCENT_RANK() OVER (ORDER BY ROUND(res_price, 4)) AS res_cost_pct
+     FROM base
+ ),
+ 
+ scores AS (
+     SELECT *,
+         CASE
+-            WHEN pressure IS NOT NULL
+-             AND fast_gap IS NOT NULL
+-             AND growth_cagr IS NOT NULL
+-             AND price_cents_kwh_12m IS NOT NULL
++            WHEN pressure IS NOT NULL AND fast_gap IS NOT NULL
++             AND growth_cagr IS NOT NULL AND com_price IS NOT NULL
+             THEN 100 * (
+                 0.40 * pressure_pct +
+                 0.25 * fast_gap_pct +
+                 0.25 * growth_pct +
+-                0.10 * (1 - cost_pct)
++                0.10 * (1 - com_cost_pct)
+             )
+-        END AS gap_score
++        END AS score_com,
++        CASE
++            WHEN pressure IS NOT NULL AND fast_gap IS NOT NULL
++             AND growth_cagr IS NOT NULL AND res_price IS NOT NULL
++            THEN 100 * (
++                0.40 * pressure_pct +
++                0.25 * fast_gap_pct +
++                0.25 * growth_pct +
++                0.10 * (1 - res_cost_pct)
++            )
++        END AS score_res
+     FROM percentiles
++),
++
++ranked AS (
++    SELECT *,
++        CASE WHEN score_com IS NOT NULL THEN
++            ROW_NUMBER() OVER (ORDER BY score_com DESC NULLS LAST, state_code)
++        END AS rank_com,
++        CASE WHEN score_res IS NOT NULL THEN
++            ROW_NUMBER() OVER (ORDER BY score_res DESC NULLS LAST, state_code)
++        END AS rank_res
++    FROM scores
+ )
+ 
+ SELECT
+@@ -143,27 +162,47 @@ SELECT
+     ROUND(pressure, 2) AS evs_per_public_port,
+     ROUND(fast_gap, 2) AS evs_per_dcfc_port,
+     ROUND(growth_cagr * 100, 2) AS growth_cagr_pct,
+-    ROUND(price_cents_kwh_12m, 4) AS res_price_12m_cents,
+-    months_with_price,
++    ROUND(res_price, 4) AS res_price_12m_cents,
++    com_months_with_price AS months_with_price,
+     ROUND(pressure_pct, 4) AS pressure_percentile,
+     ROUND(fast_gap_pct, 4) AS fast_gap_percentile,
+     ROUND(growth_pct, 4) AS growth_percentile,
+-    ROUND(cost_pct, 4) AS cost_percentile,
+-    ROUND(gap_score, 2) AS gap_score,
++    ROUND(com_cost_pct, 4) AS cost_percentile,
++    ROUND(score_com, 2) AS gap_score,
++    CASE
++        WHEN score_com IS NULL THEN 'REVIEW MISSING DATA'
++        WHEN score_com >= 75 THEN 'BUILD NOW'
++        WHEN score_com >= 50 THEN 'PILOT'
++        ELSE 'DEPRIORITIZE'
++    END AS decision_gate,
++    ROUND(com_price, 4) AS com_price_12m_cents,
++    com_months_with_price,
++    res_months_with_price,
++    ROUND(com_cost_pct, 4) AS com_cost_percentile,
++    ROUND(res_cost_pct, 4) AS res_cost_percentile,
++    ROUND(score_com, 2) AS gap_score_com,
++    ROUND(score_res, 2) AS gap_score_res,
++    rank_com,
++    rank_res,
++    rank_res - rank_com AS rank_change,
++    COALESCE(rank_com <= 5 AND rank_res <= 5, FALSE) AS robust_top5,
+     CASE
+-        WHEN gap_score IS NULL THEN 'REVIEW MISSING DATA'
+-        WHEN gap_score >= 75 THEN 'BUILD NOW'
+-        WHEN gap_score >= 50 THEN 'PILOT'
++        WHEN score_res IS NULL THEN 'REVIEW MISSING DATA'
++        WHEN score_res >= 75 THEN 'BUILD NOW'
++        WHEN score_res >= 50 THEN 'PILOT'
+         ELSE 'DEPRIORITIZE'
+-    END AS decision_gate
+-FROM scores;
++    END AS decision_gate_res
++FROM ranked;
+ 
+ 
+--- Validate 51 states, unique state codes, and complete scores.
++-- Validate 51 states, unique state codes, and complete scores for both sectors.
+ SELECT
+     COUNT(*) AS total_states,
+     COUNT(DISTINCT state_code) AS unique_states,
+-    COUNT(*) - COUNT(gap_score) AS missing_scores
++    COUNT(*) - COUNT(gap_score_com) AS missing_com_scores,
++    COUNT(*) - COUNT(gap_score_res) AS missing_res_scores,
++    COUNT_IF(NOT (gap_score <=> gap_score_com)) AS primary_score_mismatches,
++    COUNT_IF(robust_top5) AS robust_top5_states
+ FROM workspace.cnde_gold.state_gap_score_rebuilt;
+ 
+ -- Optional benchmark reconciliation moved to 07_optional_gold_reconciliation.sql.
+diff --git a/Scripts/databricks/05_validation.sql b/Scripts/databricks/05_validation.sql
+index 7ad0df608ccaccc1541d43684fec22ed2f018ec1..022a7fd37b3713e370bc7113a57a2505980d2169 100644
+--- a/Scripts/databricks/05_validation.sql
++++ b/Scripts/databricks/05_validation.sql
+@@ -1,8 +1,9 @@
+ -- CNDE Part C - Read-only validation suite
+ -- Target: Databricks SQL Editor / serverless SQL warehouse
+--- Prerequisites: rebuilt Gold and eight core cnde_silver_rebuilt tables exist.
++-- Prerequisites: Bronze prices, rebuilt Gold and eight rebuilt Silver tables.
++-- Section H also requires original Silver prices and the staged December 6 clean CSV.
+ 
+--- A. Expected Delta table row counts: eight Silver tables
++-- A. Expected Silver row counts for the pinned mixed-version inputs
+ SELECT 'station' AS table_name, COUNT(*) AS actual, 91750 AS expected
+ FROM workspace.cnde_silver_rebuilt.station
+ UNION ALL
+@@ -12,7 +13,7 @@ UNION ALL
+ SELECT 'vehicle_registration', COUNT(*), 6120
+ FROM workspace.cnde_silver_rebuilt.vehicle_registration
+ UNION ALL
+-SELECT 'electricity_price', COUNT(*), 15757
++SELECT 'electricity_price', COUNT(*), 31516
+ FROM workspace.cnde_silver_rebuilt.electricity_price
+ UNION ALL
+ SELECT 'station_connector', COUNT(*), 103852
+@@ -27,16 +28,30 @@ UNION ALL
+ SELECT 'federal_agency', COUNT(*), 29
+ FROM workspace.cnde_silver_rebuilt.federal_agency;
+ 
+--- B. 51-state completeness and decision-gate totals
++-- B. 51-state completeness, compatibility aliases, and scenario results
+ SELECT
+   COUNT(*) AS total_states,
+   COUNT(DISTINCT state_code) AS unique_states,
+-  COUNT(*) - COUNT(gap_score) AS missing_scores,
++  COUNT(*) - COUNT(gap_score_com) AS missing_com_scores,
++  COUNT(*) - COUNT(gap_score_res) AS missing_res_scores,
++  COUNT_IF(NOT (gap_score <=> gap_score_com)) AS primary_score_mismatches,
++  COUNT_IF(NOT (cost_percentile <=> com_cost_percentile)
++        OR NOT (months_with_price <=> com_months_with_price)) AS primary_cost_mismatches,
++  COUNT_IF(NOT (com_months_with_price <=> 12)
++        OR NOT (res_months_with_price <=> 12)) AS incomplete_price_windows,
++  COUNT_IF(robust_top5) AS robust_top5_states,
+   SUM(CASE WHEN decision_gate = 'BUILD NOW' THEN 1 ELSE 0 END) AS build_now,
+   SUM(CASE WHEN decision_gate = 'PILOT' THEN 1 ELSE 0 END) AS pilot,
+   SUM(CASE WHEN decision_gate = 'DEPRIORITIZE' THEN 1 ELSE 0 END) AS deprioritize
+ FROM workspace.cnde_gold.state_gap_score_rebuilt;
+ 
++-- Report the current shortlist and scenario overlap without fixing future rankings.
++SELECT state_code, state_name, gap_score_com, gap_score_res,
++       rank_com, rank_res, rank_change, robust_top5, decision_gate, decision_gate_res
++FROM workspace.cnde_gold.state_gap_score_rebuilt
++WHERE rank_com <= 5 OR rank_res <= 5
++ORDER BY rank_com;
++
+ -- C. Primary key uniqueness (return 0 rows if all primary keys are unique)
+ SELECT station_id, COUNT(*) AS n
+ FROM workspace.cnde_silver_rebuilt.station
+@@ -46,6 +61,10 @@ SELECT station_id, level_code, COUNT(*) AS n
+ FROM workspace.cnde_silver_rebuilt.station_port
+ GROUP BY station_id, level_code HAVING COUNT(*) > 1;
+ 
++SELECT state_code, period_month, sector_id, COUNT(*) AS n
++FROM workspace.cnde_silver_rebuilt.electricity_price
++GROUP BY state_code, period_month, sector_id HAVING COUNT(*) > 1;
++
+ -- D. Orphan station-port references (expected 0)
+ SELECT COUNT(*) AS orphan_ports
+ FROM workspace.cnde_silver_rebuilt.station_port p
+@@ -56,3 +75,58 @@ LEFT ANTI JOIN workspace.cnde_silver_rebuilt.station s
+ 
+ -- F. Full bridge/lookup reference reconciliation is documented in the validation report.
+ -- These comparisons use Part A clean CSV snapshots staged in the Volume.
++
++-- G. Electricity snapshot lineage and sector counts.
++-- December 6 Bronze: 19,158 rows per sector. Silver: COM 15,759 and RES 15,757.
++SELECT sectorid AS sector_id, COUNT(*) AS row_count
++FROM workspace.cnde_bronze.bronze_prices
++GROUP BY sectorid
++ORDER BY sector_id;
++
++SELECT loaded_run_id, sector_id, COUNT(*) AS row_count,
++       COUNT(DISTINCT state_code) AS jurisdictions
++FROM workspace.cnde_silver_rebuilt.electricity_price
++GROUP BY loaded_run_id, sector_id
++ORDER BY sector_id;
++
++-- H. Exact Silver-to-CSV check. Stage the dated Part A electricity_price.csv at
++-- the path below. Both directions must be zero for each Silver table.
++-- Compare all five typed fields at full price precision, including loaded_run_id.
++WITH csv_prices AS (
++    SELECT state_code, CAST(period_month AS DATE) AS period_month, sector_id,
++           CAST(price_cents_kwh AS DOUBLE) AS price_cents_kwh,
++           CAST(loaded_run_id AS BIGINT) AS loaded_run_id
++    FROM read_files(
++        '/Volumes/workspace/cnde_bronze/raw_files/clean_2026-12-06_electricity_price.csv',
++        format => 'csv',
++        header => true
++    )
++), expected_prices AS (
++    SELECT v.silver_version, c.*
++    FROM csv_prices c
++    CROSS JOIN (VALUES ('original'), ('rebuilt')) AS v(silver_version)
++), actual_prices AS (
++    SELECT 'original' AS silver_version, state_code, CAST(period_month AS DATE) AS period_month,
++           sector_id, CAST(price_cents_kwh AS DOUBLE) AS price_cents_kwh,
++           CAST(loaded_run_id AS BIGINT) AS loaded_run_id
++    FROM workspace.cnde_silver.electricity_price
++    UNION ALL
++    SELECT 'rebuilt', state_code, CAST(period_month AS DATE), sector_id,
++           CAST(price_cents_kwh AS DOUBLE), CAST(loaded_run_id AS BIGINT)
++    FROM workspace.cnde_silver_rebuilt.electricity_price
++), silver_only AS (
++    SELECT * FROM actual_prices
++    EXCEPT ALL
++    SELECT * FROM expected_prices
++), csv_only AS (
++    SELECT * FROM expected_prices
++    EXCEPT ALL
++    SELECT * FROM actual_prices
++)
++SELECT 'Silver only' AS difference_type,
++       COUNT_IF(silver_version = 'original') AS original_differences,
++       COUNT_IF(silver_version = 'rebuilt') AS rebuilt_differences
++FROM silver_only
++UNION ALL
++SELECT 'CSV only', COUNT_IF(silver_version = 'original'), COUNT_IF(silver_version = 'rebuilt')
++FROM csv_only;
+diff --git a/Scripts/databricks/07_optional_gold_reconciliation.sql b/Scripts/databricks/07_optional_gold_reconciliation.sql
+index b77af012572f01c51a6090059a03ae8a15fac39f..d588f0758f8eb3b1b2ef85b62903211f1ae454c3 100644
+--- a/Scripts/databricks/07_optional_gold_reconciliation.sql
++++ b/Scripts/databricks/07_optional_gold_reconciliation.sql
+@@ -1,6 +1,8 @@
+--- OPTIONAL: Requires the independently established original Gold table.
+--- Full, bidirectional row-level reconciliation with original Gold.
+--- Expected: two rows, each reporting differences = 0.
++-- OPTIONAL: Run after both Gold tables have the COM/RES schema from scripts 03 and 04.
++-- Full-row EXCEPT ALL includes both scores, ranks, gates, and legacy COM aliases.
++-- EXCEPT ALL aligns columns by position; the two Gold scripts emit the same order.
++-- The December 6 mixed-version run returned zero differences in each direction.
++-- Run 05_validation.sql separately to check coverage and Silver-to-CSV agreement.
+ WITH rebuilt_only AS (
+     SELECT * FROM workspace.cnde_gold.state_gap_score_rebuilt
+     EXCEPT ALL
+diff --git a/Scripts/databricks/PartC_01_Bronze_Ingestion.py b/Scripts/databricks/PartC_01_Bronze_Ingestion.py
+index 36488a637a571d2b7ad07cd6b2c0385b8177bf9b..a5b043345e09e8ec299f61b4259a75c9bf8b2407 100644
+--- a/Scripts/databricks/PartC_01_Bronze_Ingestion.py
++++ b/Scripts/databricks/PartC_01_Bronze_Ingestion.py
+@@ -7,7 +7,7 @@ from pyspark.sql import functions as F
+ 
+ # ============================================================
+ # CNDE Part C - Bronze Ingestion Pipeline
+-# Source Snapshot: 2026-11-24
++# Source snapshots: stations/registrations 2026-11-24, prices 2026-12-06
+ # Target: workspace.cnde_bronze
+ # ============================================================
+ 
+@@ -24,13 +24,87 @@ STATIONS_FILE = f"{BASE}/raw_2026-11-24_afdc_stations_stations.json.gz"
+ 
+ REGISTRATIONS_FILE = f"{BASE}/raw_2026-11-24_afdc_registrations_registrations.csv"
+ 
+-PRICES_FILE = f"{BASE}/raw_2026-11-24_eia_prices_retail_sales.json.gz"
++PRICES_FILE = f"{BASE}/eia_prices_retail_sales.json.gz"
++PRICES_BATCH_DATE = "2026-12-06"
++EXPECTED_PRICE_COUNTS = {"COM": 19158, "RES": 19158}
+ 
+ MANIFEST_FILE = f"{BASE}/20261124T504Z.json"
+ 
+ print("STEP 1: Configuration completed.")
+ 
+ 
++def add_metadata(df, source_path, batch_date=BATCH_DATE):
++
++    return (
++        df.withColumn("_source_path", F.lit(source_path))
++        .withColumn("_batch_date", F.lit(batch_date))
++        .withColumn("_ingested_at", F.current_timestamp())
++    )
++
++
++# Normalize column names for Delta compatibility
++def normalize_columns(df):
++
++    new_names = []
++
++    for old_name in df.columns:
++        name = old_name.strip().lower()
++
++        name = re.sub(r"[^a-z0-9_]", "_", name)
++
++        name = re.sub(r"_+", "_", name).strip("_")
++
++        if not name:
++            raise ValueError(f"Invalid column: {old_name}")
++
++        if name[0].isdigit():
++            name = "col_" + name
++
++        new_names.append(name)
++
++    if len(new_names) != len(set(new_names)):
++        raise ValueError("Duplicate normalized column names")
++
++    return df.toDF(*new_names)
++
++
++def read_bronze_prices():
++    prices_raw = spark.read.option("multiLine", "true").json(PRICES_FILE)
++    required = {"stateid", "period", "sectorid", "price"}
++    assert required.issubset(prices_raw.columns), "Unexpected electricity price columns"
++
++    sector_counts = {
++        row.sectorid: row["count"] for row in prices_raw.groupBy("sectorid").count().collect()
++    }
++    assert sector_counts == EXPECTED_PRICE_COUNTS, (
++        f"Unexpected Bronze price counts: {sector_counts}"
++    )
++
++    print(f"Raw electricity prices for {PRICES_BATCH_DATE}: {sector_counts}")
++    return normalize_columns(add_metadata(prices_raw, PRICES_FILE, PRICES_BATCH_DATE))
++
++
++def refresh_bronze_prices(prices):
++    target = f"{BRONZE}.bronze_prices"
++    if spark.catalog.tableExists(target):
++        existing_columns = spark.table(target).columns
++        # Preserve the metadata names used by existing Bronze notebook versions.
++        for name in ("source_path", "batch_date", "ingested_at"):
++            if f"_{name}" in existing_columns:
++                prices = prices.withColumnRenamed(name, f"_{name}")
++    prices.write.format("delta").mode("overwrite").saveAsTable(target)
++    print(f"Refreshed {target} for {PRICES_BATCH_DATE}")
++
++
++dbutils.widgets.dropdown("prices_only", "false", ["false", "true"])
++if dbutils.widgets.get("prices_only") == "true":
++    refresh_bronze_prices(read_bronze_prices())
++    dbutils.notebook.exit("Bronze electricity prices refreshed")
++
++
++# COMMAND ----------
++
++
+ # ============================================================
+ # STEP 2 - Verify Uploaded Files
+ # ============================================================
+@@ -124,88 +198,29 @@ assert registrations_count > 0, "Raw registrations table is empty"
+ 
+ print("Raw registrations:", registrations_count)
+ 
+-
+-# ============================================================
+-# STEP 6 - Read Raw Electricity Prices
+-# ============================================================
+-
+-print("\nSTEP 6: Loading raw electricity prices...")
+-
+-prices_raw = spark.read.option("multiLine", "true").json(PRICES_FILE)
+-
+-assert {"stateid", "period", "price"}.issubset(set(prices_raw.columns)), (
+-    "Unexpected electricity price columns"
+-)
+-
+-prices_count = prices_raw.count()
+-
+-assert prices_count > 0, "Raw electricity prices table is empty"
+-
+-print("Raw electricity prices:", prices_count)
++bronze_prices = read_bronze_prices()
+ 
+ 
+ # ============================================================
+-# STEP 7 - Add Bronze Metadata
++# STEP 6 - Add Bronze Metadata
+ # ============================================================
+ 
+-print("\nSTEP 7: Adding ingestion metadata...")
+-
+-
+-def add_metadata(df, source_path):
+-
+-    return (
+-        df.withColumn("_source_path", F.lit(source_path))
+-        .withColumn("_batch_date", F.lit(BATCH_DATE))
+-        .withColumn("_ingested_at", F.current_timestamp())
+-    )
++print("\nSTEP 6: Adding ingestion metadata...")
+ 
+ 
+ bronze_stations = add_metadata(stations_raw, STATIONS_FILE)
+ 
+ bronze_registrations = add_metadata(registrations_raw, REGISTRATIONS_FILE)
+ 
+-bronze_prices = add_metadata(prices_raw, PRICES_FILE)
+-
+ print("Metadata added successfully.")
+ 
+ 
+ # ============================================================
+-# STEP 8 - Create Bronze Delta Tables
++# STEP 7 - Create or Refresh Bronze Delta Tables
+ # ============================================================
+ 
+ 
+-# ============================================================
+-# STEP 8 - Normalize Columns and Create Bronze Delta Tables
+-# ============================================================
+-
+-
+-print("\nSTEP 8: Creating Bronze Delta Tables...")
+-
+-
+-# Normalize column names for Delta compatibility
+-def normalize_columns(df):
+-
+-    new_names = []
+-
+-    for old_name in df.columns:
+-        name = old_name.strip().lower()
+-
+-        name = re.sub(r"[^a-z0-9_]", "_", name)
+-
+-        name = re.sub(r"_+", "_", name).strip("_")
+-
+-        if not name:
+-            raise ValueError(f"Invalid column: {old_name}")
+-
+-        if name[0].isdigit():
+-            name = "col_" + name
+-
+-        new_names.append(name)
+-
+-    if len(new_names) != len(set(new_names)):
+-        raise ValueError("Duplicate normalized column names")
+-
+-    return df.toDF(*new_names)
++print("\nSTEP 7: Creating or refreshing Bronze Delta tables...")
+ 
+ 
+ # Save as Delta Tables
+@@ -230,17 +245,17 @@ save_bronze(bronze_stations, "bronze_stations")
+ save_bronze(normalize_columns(bronze_registrations), "bronze_registrations")
+ 
+ 
+-# Normalize electricity price column names
+-save_bronze(normalize_columns(bronze_prices), "bronze_prices")
++# Replace the electricity snapshot atomically instead of appending another copy.
++refresh_bronze_prices(bronze_prices)
+ 
+-print("\nSTEP 8 completed.")
++print("\nSTEP 7 completed.")
+ 
+ 
+ # ============================================================
+-# STEP 9 - Validate Bronze Tables
++# STEP 8 - Validate Bronze Tables
+ # ============================================================
+ 
+-print("\nSTEP 9: Validating Bronze Tables...")
++print("\nSTEP 8: Validating Bronze Tables...")
+ 
+ tables = ["bronze_stations", "bronze_registrations", "bronze_prices"]
+ 
+@@ -257,14 +272,15 @@ for table in tables:
+ 
+ 
+ # ============================================================
+-# STEP 10 - Final Summary
++# STEP 9 - Final Summary
+ # ============================================================
+ 
+ print("\n======================================")
+ print("CNDE PART C - BRONZE INGESTION COMPLETE")
+ print("======================================")
+ 
+-print("Source batch:", BATCH_DATE)
++print("Stations and registrations source batch:", BATCH_DATE)
++print("Electricity price source batch:", PRICES_BATCH_DATE)
+ print("Target schema:", BRONZE)
+ 
+ print("\nCreated or verified tables:")
+diff --git a/Scripts/databricks/PartC_02_Bronze_to_Silver.py b/Scripts/databricks/PartC_02_Bronze_to_Silver.py
+index ef7d31b5a71e246820718e440d710b223a6bb443..6e63c4a0cbfdb6d41ecbdf42f8d94f742523348d 100644
+--- a/Scripts/databricks/PartC_02_Bronze_to_Silver.py
++++ b/Scripts/databricks/PartC_02_Bronze_to_Silver.py
+@@ -7,6 +7,144 @@ from pyspark.sql import functions as F
+ from pyspark.sql.types import ArrayType, LongType, StringType, StructField, StructType
+ from pyspark.sql.window import Window
+ 
++# Electricity prices use the December 6 snapshot. Stations and registrations keep their prior lineage.
++PRICE_BATCH_DATE = "2026-12-06"
++# Verified against loaded_run_id in the dated Part A clean electricity_price.csv.
++PRICE_RUN_ID = 202612070307492
++PRICE_SECTOR_COUNTS = {"COM": 15759, "RES": 15757}
++PRICE_ROW_COUNT = sum(PRICE_SECTOR_COUNTS.values())
++PRICE_KEYS = ["state_code", "period_month", "sector_id"]
++PRICE_COLUMNS = [*PRICE_KEYS, "price_cents_kwh", "loaded_run_id"]
++PRICE_CSV = "/Volumes/workspace/cnde_bronze/raw_files/clean_2026-12-06_electricity_price.csv"
++REBUILT_PRICES = "workspace.cnde_silver_rebuilt.electricity_price"
++ORIGINAL_PRICES = "workspace.cnde_silver.electricity_price"
++
++
++def validate_price_snapshot(prices):
++    stats = {
++        row.sector_id: (row.rows, row.jurisdictions)
++        for row in prices.groupBy("sector_id")
++        .agg(F.count("*").alias("rows"), F.countDistinct("state_code").alias("jurisdictions"))
++        .collect()
++    }
++    expected = {sector: (count, 51) for sector, count in PRICE_SECTOR_COUNTS.items()}
++    assert stats == expected, f"Unexpected Silver price counts or coverage: {stats}"
++    invalid = prices.filter(
++        F.col("state_code").isNull()
++        | F.col("period_month").isNull()
++        | (F.dayofmonth("period_month") != 1)
++        | F.col("price_cents_kwh").isNull()
++        | (F.col("price_cents_kwh") <= 0)
++        | ~(F.col("price_cents_kwh") <= 100)
++        | ~F.col("loaded_run_id").eqNullSafe(PRICE_RUN_ID)
++    )
++    assert invalid.count() == 0, "Invalid Silver price values or source run ID"
++    assert prices.select(*PRICE_KEYS).distinct().count() == PRICE_ROW_COUNT, (
++        "Duplicate price keys require review"
++    )
++
++    latest = prices.agg(F.max("period_month").alias("last_month"))
++    coverage = (
++        prices.crossJoin(latest)
++        .where(F.col("period_month").between(F.add_months("last_month", -11), F.col("last_month")))
++        .groupBy("sector_id", "state_code")
++        .count()
++    )
++    assert coverage.filter(F.col("count") == 12).count() == 2 * 51, (
++        "Expected 12 monthly prices for all 51 jurisdictions in both sectors"
++    )
++
++
++def rebuild_electricity_prices():
++    raw_prices = spark.table("workspace.cnde_bronze.bronze_prices")
++    batch_date = "_batch_date" if "_batch_date" in raw_prices.columns else "batch_date"
++    assert raw_prices.filter(~F.col(batch_date).eqNullSafe(PRICE_BATCH_DATE)).count() == 0, (
++        "Unexpected Bronze electricity snapshot date"
++    )
++    valid_states = (
++        spark.table("workspace.cnde_silver_rebuilt.state").select("state_code").distinct()
++    )
++    typed_prices = raw_prices.select(
++        F.trim(F.col("stateid")).alias("state_code"),
++        F.expr("try_cast(concat(period, '-01') AS DATE)").alias("period_month"),
++        F.trim(F.col("sectorid")).alias("sector_id"),
++        F.expr("try_cast(price AS DOUBLE)").alias("price_cents_kwh"),
++    )
++
++    # Remove US total and regional codes before checking the state-level facts.
++    state_prices = typed_prices.join(valid_states, on="state_code", how="inner")
++    assert (
++        state_prices.filter(F.col("period_month").isNull() | F.col("sector_id").isNull()).count()
++        == 0
++    ), "Invalid period or sector"
++
++    clean_prices = state_prices.filter(
++        F.col("sector_id").isin(*PRICE_SECTOR_COUNTS)
++        & F.col("price_cents_kwh").isNotNull()
++        & (F.col("price_cents_kwh") > 0)
++        & (F.col("price_cents_kwh") <= 100)
++    )
++    return clean_prices.withColumn("loaded_run_id", F.lit(PRICE_RUN_ID).cast("long")).select(
++        *PRICE_COLUMNS
++    )
++
++
++def refresh_silver_prices(prices, target):
++    validate_price_snapshot(prices)
++    prices.write.format("delta").mode("overwrite").saveAsTable(target)
++    assert spark.table(target).count() == PRICE_ROW_COUNT, f"Saved row count mismatch: {target}"
++    print(f"Refreshed {target}: {PRICE_ROW_COUNT:,} rows from run {PRICE_RUN_ID}")
++
++
++dbutils.widgets.dropdown(
++    "price_refresh", "full", ["full", "rebuilt_prices_only", "original_prices_only"]
++)
++price_refresh = dbutils.widgets.get("price_refresh")
++if price_refresh == "original_prices_only":
++    original_prices = (
++        spark.read.option("header", "true")
++        .option("enforceSchema", "false")
++        .option("mode", "FAILFAST")
++        .schema(
++            "state_code STRING, period_month DATE, sector_id STRING, price_cents_kwh DOUBLE, loaded_run_id BIGINT"
++        )
++        .csv(PRICE_CSV)
++    )
++    refresh_silver_prices(original_prices, ORIGINAL_PRICES)
++    dbutils.notebook.exit("Original Silver electricity prices refreshed from the dated clean CSV")
++
++silver_prices_rebuilt = rebuild_electricity_prices()
++if price_refresh == "rebuilt_prices_only":
++    refresh_silver_prices(silver_prices_rebuilt, REBUILT_PRICES)
++    dbutils.notebook.exit("Rebuilt Silver electricity prices refreshed from Bronze")
++
++validate_price_snapshot(silver_prices_rebuilt)
++
++
++# COMMAND ----------
++
++
++# Optional comparison with original Silver. See 05_validation.sql for the dated CSV comparison.
++if spark.catalog.tableExists(ORIGINAL_PRICES):
++    existing_prices = spark.table(ORIGINAL_PRICES).select(
++        "state_code",
++        F.col("period_month").cast("date").alias("period_month"),
++        "sector_id",
++        F.col("price_cents_kwh").cast("double").alias("price_cents_kwh"),
++        F.col("loaded_run_id").cast("long").alias("loaded_run_id"),
++    )
++    only_rebuilt = silver_prices_rebuilt.exceptAll(existing_prices).count()
++    only_original = existing_prices.exceptAll(silver_prices_rebuilt).count()
++    print("Price rows only in rebuilt Silver:", only_rebuilt)
++    print("Price rows only in original Silver:", only_original)
++    assert only_rebuilt == 0 and only_original == 0, "Original and rebuilt Silver prices differ"
++else:
++    print(f"SKIP optional price reconciliation: {ORIGINAL_PRICES} not available")
++
++
++# COMMAND ----------
++
++
+ # ============================================================
+ # CNDE Part C - Bronze to Silver
+ # Step 1: Vehicle Registration Transformation
+@@ -153,105 +291,6 @@ else:
+ # COMMAND ----------
+ 
+ 
+-# ============================================================
+-# STEP 3 - Bronze to Silver: Electricity Prices
+-# ============================================================
+-
+-
+-# Read Bronze price data
+-raw_prices = spark.table("workspace.cnde_bronze.bronze_prices")
+-
+-# Read 51-state reference
+-valid_states = spark.table("workspace.cnde_silver_rebuilt.state").select("state_code").distinct()
+-
+-# Rename and convert data types
+-typed_prices = raw_prices.select(
+-    F.trim(F.col("stateid")).alias("state_code"),
+-    F.expr("try_cast(concat(period, '-01') AS DATE)").alias("period_month"),
+-    F.trim(F.col("sectorid")).alias("sector_id"),
+-    F.expr("try_cast(price AS DOUBLE)").alias("price_cents_kwh"),
+-)
+-
+-# Remove US total and regional codes
+-state_prices = typed_prices.join(valid_states, on="state_code", how="inner")
+-
+-# Validate required fields
+-assert (
+-    state_prices.filter(F.col("period_month").isNull() | F.col("sector_id").isNull()).count() == 0
+-), "Invalid period or sector"
+-
+-# Remove missing and invalid prices
+-clean_prices = state_prices.filter(
+-    F.col("price_cents_kwh").isNotNull()
+-    & (F.col("price_cents_kwh") > 0)
+-    & (F.col("price_cents_kwh") <= 100)
+-)
+-
+-# Detect duplicate state-month-sector keys
+-keys = ["state_code", "period_month", "sector_id"]
+-
+-duplicate_rows = clean_prices.count() - clean_prices.dropDuplicates(keys).count()
+-
+-print("Raw price rows:", raw_prices.count())
+-print("Excluded non-state rows:", typed_prices.count() - state_prices.count())
+-print("Excluded invalid prices:", state_prices.count() - clean_prices.count())
+-print("Duplicate key rows:", duplicate_rows)
+-
+-# Flag conflicting duplicates instead of
+-# silently choosing a record
+-assert duplicate_rows == 0, "Duplicate price keys require review"
+-
+-# Preserve source lineage from Part A
+-silver_prices_rebuilt = clean_prices.withColumn(
+-    "loaded_run_id", F.lit(202611242315042).cast("long")
+-).select("state_code", "period_month", "sector_id", "price_cents_kwh", "loaded_run_id")
+-
+-print("Rebuilt Silver price rows:", silver_prices_rebuilt.count())
+-
+-assert silver_prices_rebuilt.count() == 15757
+-
+-print("Electricity Price transformation: PASS")
+-
+-
+-# COMMAND ----------
+-
+-# Optional baseline reconciliation; independent reconstruction does not require old tables.
+-if spark.catalog.tableExists("workspace.cnde_silver.electricity_price"):
+-    # ============================================================
+-    # STEP 4 - Electricity Price Reconciliation
+-    # ============================================================
+-
+-    existing_prices = spark.table("workspace.cnde_silver.electricity_price")
+-
+-    def prepare_comparison(df):
+-        return df.select(
+-            "state_code",
+-            F.col("period_month").cast("date").alias("period_month"),
+-            "sector_id",
+-            F.round(F.col("price_cents_kwh"), 4).alias("price_cents_kwh"),
+-        )
+-
+-    rebuilt = prepare_comparison(silver_prices_rebuilt)
+-    existing = prepare_comparison(existing_prices)
+-
+-    only_rebuilt = rebuilt.exceptAll(existing).count()
+-    only_existing = existing.exceptAll(rebuilt).count()
+-
+-    print("Rows only in rebuilt Silver:", only_rebuilt)
+-    print("Rows only in existing Silver:", only_existing)
+-
+-    assert only_rebuilt == 0
+-    assert only_existing == 0
+-
+-    print("PASS: Electricity Prices match existing Silver")
+-else:
+-    print(
+-        "SKIP optional reference reconciliation: workspace.cnde_silver.electricity_price not available"
+-    )
+-
+-# COMMAND ----------
+-
+-
+ # ============================================================
+ # STEP 5 - Bronze to Silver: Stations and Ports
+ # ============================================================
+@@ -766,12 +805,13 @@ REBUILT = "workspace.cnde_silver_rebuilt"
+ 
+ spark.sql(f"CREATE SCHEMA IF NOT EXISTS {REBUILT}")
+ 
++refresh_silver_prices(silver_prices_rebuilt, REBUILT_PRICES)
++
+ # Use DataFrames generated in previous cells
+ datasets = [
+     ("station", candidate, 91750),
+     ("station_port", port_candidate, 93557),
+     ("vehicle_registration", silver_rebuilt, 6120),
+-    ("electricity_price", silver_prices_rebuilt, 15757),
+     ("station_connector", connector_candidate, 103852),
+     ("station_relation", relation_candidate, 1088),
+ ]
+@@ -875,7 +915,7 @@ specs = {
+     "station": (91750, ["station_id"]),
+     "station_port": (93557, ["station_id", "level_code"]),
+     "vehicle_registration": (6120, ["state_code", "year", "fuel_type_id"]),
+-    "electricity_price": (15757, ["state_code", "period_month", "sector_id"]),
++    "electricity_price": (PRICE_ROW_COUNT, PRICE_KEYS),
+     "station_connector": (103852, ["station_id", "connector_code"]),
+     "station_relation": (1088, ["station_id", "related_station_id"]),
+     "ev_network": (99, ["network_id"]),
