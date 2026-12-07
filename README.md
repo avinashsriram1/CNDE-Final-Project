@@ -111,6 +111,8 @@ python -m Scripts.ingestion.run --sources afdc_stations eia_prices afdc_registra
 
 **2. Cleaning (raw → clean tables)**
 
+Automated: `.github/workflows/clean.yml` runs after every successful ingest run (or by hand: **Actions → clean → Run workflow**). It rebuilds the tables and saves them to `clean/YYYY-MM-DD/` and `clean/latest/`. To run it yourself instead:
+
 ```bash
 mkdir raw && gcloud storage cp -r "gs://cnde-ev-raw-group3/raw/*" raw/
 python -m Scripts.common.build_clean --raw-root raw --out-dir clean_out
@@ -119,7 +121,7 @@ gcloud storage cp clean_out/*.csv gs://cnde-ev-raw-group3/clean/latest/
 
 - Uses the newest raw file of each source, so a stations-only Monday run still works.
 - Output: 18 CSV tables that match the OLTP EER, plus `exclusion_log.csv`.
-- **Teammates always read `gs://cnde-ev-raw-group3/clean/latest/`.** Dated copies are kept in `clean/YYYY-MM-DD/`.
+- **For the final project, everyone uses `gs://cnde-ev-raw-group3/clean/2026-12-06/`.** This folder never changes. `clean/latest/` is updated automatically every week, so its numbers can change.
 - Main rules (`Scripts/common/cleaning.py`): keep 50 states + DC; remove duplicate stations; empty port count = 0 ports; pad ZIP codes to 5 digits; type dates and numbers; check that state registrations add up to the U.S. total, then drop the total row; drop EIA regional codes; no imputation (empty prices are flagged and excluded). Every removed row is counted in `exclusion_log.csv`. Key and foreign-key checks run before saving.
 - Lineage: every main table has `loaded_run_id`, which points to the `ingestion_run` table built from the run manifests.
 
@@ -142,7 +144,7 @@ python -m Scripts.profiling.profile_raw --raw-root raw --out Docs/profiling_repo
 
 **5. Known limitations**
 
-- Electricity price uses the **residential** sector as the operating-cost proxy. Commercial rates (EIA sector `COM`) are a next step: add `"COM"` to `EIA_SECTORS` in `Scripts/ingestion/config.py`.
+- Electricity prices are state averages from EIA, not the exact rate at each station. Both residential (`RES`, what drivers pay at home) and commercial (`COM`, the operator's cost) are included for all 51 states.
 - The stations API lists only stations that exist today, so charger counts for earlier years are slightly low (closed stations are missing).
 - Registrations changed their counting method in 2021 (biodiesel, CNG) and are rounded to the nearest 100. EV and plug-in hybrid counts are consistent across years.
 
