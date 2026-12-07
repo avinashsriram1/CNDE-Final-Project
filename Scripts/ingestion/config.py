@@ -37,7 +37,7 @@ STATIONS_MIN_ROWS = 50_000
 # Source 2: EIA API v2, electricity retail sales (price by state and month)
 EIA_BASE_URL = os.getenv("EIA_BASE_URL") or "https://api.eia.gov/v2/electricity/retail-sales/data/"
 EIA_PAGE_SIZE = 5_000  # API maximum per request
-EIA_SECTORS = ["RES"]  # residential; add "COM" for the commercial stretch goal
+EIA_SECTORS = ["RES", "COM"]  # residential (home charging) + commercial (operator cost)
 PRICES_MIN_ROWS = 15_000
 
 # Source 3: AFDC vehicle registration counts (HTML tables, one page per year).
