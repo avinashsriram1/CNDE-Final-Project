@@ -1,0 +1,78 @@
+name: clean
+
+# Part A: automated cleaning. Runs right after every successful "ingest" run
+# (and by hand with the "Run workflow" button). It reads the raw zone, builds the
+# clean tables with the newest file of each source, and saves them to
+#   gs://$GCS_BUCKET/clean/YYYY-MM-DD/   (history, one folder per day)
+#   gs://$GCS_BUCKET/clean/latest/       (what Parts B, C, D always read)
+# The raw zone is only read here, never changed.
+on:
+  workflow_run:
+    workflows: [ingest]
+    types: [completed]
+  workflow_dispatch:         # "Run workflow" button: clean again without downloading
+
+permissions:
+  contents: read
+  id-token: write   # lets GitHub prove its identity to Google Cloud (no key file)
+
+concurrency:
+  group: clean
+  cancel-in-progress: false
+
+jobs:
+  clean:
+    # Skip when the ingest run failed: then there is no new raw data to clean.
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      BUCKET: ${{ secrets.GCS_BUCKET }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install
+        run: pip install -r requirements.txt
+
+      # Keyless login (Workload Identity Federation), same as the ingest workflow.
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Download raw zone
+        run: |
+          mkdir raw
+          gcloud storage cp -r "gs://$BUCKET/raw/*" raw/
+          ls raw
+
+      - name: Build clean tables
+        run: python -m Scripts.common.build_clean --raw-root raw --out-dir clean_out
+
+      - name: Profile raw data
+        run: python -m Scripts.profiling.profile_raw --raw-root raw --out clean_out/profiling_report.md
+
+      - name: Save to the clean zone
+        run: |
+          DAY=$(TZ=America/Chicago date +%F)
+          gcloud storage cp clean_out/* "gs://$BUCKET/clean/$DAY/"
+          # latest/ is replaced as a whole, so no old file is left behind
+          gcloud storage rsync clean_out "gs://$BUCKET/clean/latest" \
+            --delete-unmatched-destination-objects
+          echo "Saved to gs://$BUCKET/clean/$DAY/ and gs://$BUCKET/clean/latest/"
+
+      # Copy of the outputs on the run page (Summary > Artifacts), kept 30 days.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clean-tables
+          path: clean_out/
+          retention-days: 30
