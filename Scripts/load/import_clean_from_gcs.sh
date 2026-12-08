@@ -4,7 +4,7 @@
 # owner granted roles/storage.objectViewer on gs://cnde-ev-raw-group3.
 #
 # Order:  Workbench: Scripts/sql/01_ddl.sql (first time only), then 02_staging.sql
-#         Cloud Shell: bash Scripts/load/import_clean_from_gcs.sh 2026-11-26
+#         Cloud Shell: bash Scripts/load/import_clean_from_gcs.sh 2026-12-06
 #         Workbench: Scripts/sql/03_load.sql, then 04_assertions.sql
 #
 # Always a dated folder (clean/YYYY-MM-DD/), never clean/latest/, so a load can be
