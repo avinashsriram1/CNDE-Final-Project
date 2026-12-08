@@ -100,6 +100,26 @@ SELECT 'warn', 'residential price outside 5-60 cents/kWh', '0', COUNT(*), COUNT(
 FROM electricity_price e JOIN energy_sector x ON x.sector_id = e.sector_id AND x.sector_code = 'RES'
 WHERE e.price_cents_kwh NOT BETWEEN 5 AND 60;
 
+INSERT INTO tmp_checks
+SELECT 'warn', 'commercial price outside 5-60 cents/kWh', '0', COUNT(*), COUNT(*) = 0
+FROM electricity_price e JOIN energy_sector x ON x.sector_id = e.sector_id AND x.sector_code = 'COM'
+WHERE e.price_cents_kwh NOT BETWEEN 5 AND 60;
+
+-- Both sectors drive the gap score (COM main, RES check): every state needs 12 months of each.
+INSERT INTO tmp_checks
+SELECT 'warn', 'states missing COM or RES months in their sector''s latest 12', '0', COUNT(*), COUNT(*) = 0
+FROM state g
+WHERE (SELECT COUNT(*) FROM electricity_price e JOIN energy_sector x ON x.sector_id = e.sector_id
+        WHERE e.state_id = g.state_id AND x.sector_code = 'COM'
+          AND e.period_month > (SELECT DATE_SUB(MAX(e2.period_month), INTERVAL 12 MONTH)
+                                  FROM electricity_price e2 JOIN energy_sector x2 ON x2.sector_id = e2.sector_id
+                                 WHERE x2.sector_code = 'COM')) < 12
+   OR (SELECT COUNT(*) FROM electricity_price e JOIN energy_sector x ON x.sector_id = e.sector_id
+        WHERE e.state_id = g.state_id AND x.sector_code = 'RES'
+          AND e.period_month > (SELECT DATE_SUB(MAX(e2.period_month), INTERVAL 12 MONTH)
+                                  FROM electricity_price e2 JOIN energy_sector x2 ON x2.sector_id = e2.sector_id
+                                 WHERE x2.sector_code = 'RES')) < 12;
+
 -- Report, then stop on any error ----------------------------------------------------
 SELECT severity, check_name, expected, actual, IF(passed, 'PASS', 'FAIL') AS result
 FROM tmp_checks ORDER BY passed, severity, check_name;

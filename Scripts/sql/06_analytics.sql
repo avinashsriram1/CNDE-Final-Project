@@ -130,14 +130,18 @@ ORDER BY public_ports DESC, cd.division_code;
 --     gap-score v0? Uses PERCENT_RANK() across 51 states, then decision gates.
 -- Supply: available E-status public L2+DCFC ports; fast supply: DCFC ports.
 -- Demand: plug-in EVs for 2025; 3-year CAGR: 2022->2025.
--- Cost proxy: mean RES cents/kWh over latest 12 calendar months in the data.
+-- Cost: mean cents/kWh over each sector's latest 12 months in the data.
+--   Main score  = COMMERCIAL (COM) price: closest proxy to what an operator pays.
+--   Check score = RESIDENTIAL (RES) price: same formula, only the cost input swaps.
+--   States in the top 5 under both are the most robust recommendations.
 -- Percentile ranks ASCEND with each metric: high pressure/fast gap/growth
--- = high priority; HIGH residential electricity price = low priority.
+-- = high priority; HIGH electricity price = low priority.
 -- Formula: 100*(.40 pressure_pct + .25 fast_gap_pct + .25 growth_pct
 --               + .10*(1-cost_pct)).
 -- Caveats: when denominators are zero, GREATEST(ports,1) follows team's v0
 --          definition; a zero-supply state needs separate review.
---          Residential price is NOT commercial charging operating cost.
+--          COM is an EIA state average across all commercial customers, not a
+--          negotiated charging tariff (demand charges are not included).
 WITH public_supply AS (
   SELECT st.state_id,
          COUNT(DISTINCT st.station_id) AS operational_public_stations,
@@ -167,21 +171,23 @@ plugin_ev_by_state AS (
   FROM plugin_ev_by_year
   GROUP BY state_id
 ),
-latest_residential_period AS (
-  SELECT MAX(ep.period_month) AS last_month
+latest_price_period AS (            -- per sector, like Part C Gold
+  SELECT es.sector_code, MAX(ep.period_month) AS last_month
   FROM ev_oltp.electricity_price AS ep
   JOIN ev_oltp.energy_sector AS es ON es.sector_id = ep.sector_id
-  WHERE es.sector_code = 'RES'
+  WHERE es.sector_code IN ('COM', 'RES')
+  GROUP BY es.sector_code
 ),
-residential_cost AS (
+price_cost AS (
   SELECT ep.state_id,
-         AVG(ep.price_cents_kwh) AS price_cents_kwh_12m,
-         COUNT(*) AS months_with_price
+         AVG(CASE WHEN es.sector_code = 'COM' THEN ep.price_cents_kwh END) AS com_price_12m_cents,
+         AVG(CASE WHEN es.sector_code = 'RES' THEN ep.price_cents_kwh END) AS res_price_12m_cents,
+         SUM(es.sector_code = 'COM') AS com_months_with_price,
+         SUM(es.sector_code = 'RES') AS res_months_with_price
   FROM ev_oltp.electricity_price AS ep
   JOIN ev_oltp.energy_sector AS es ON es.sector_id = ep.sector_id
-  CROSS JOIN latest_residential_period AS lp
-  WHERE es.sector_code = 'RES'
-    AND ep.period_month BETWEEN DATE_SUB(lp.last_month, INTERVAL 11 MONTH)
+  JOIN latest_price_period AS lp ON lp.sector_code = es.sector_code
+  WHERE ep.period_month BETWEEN DATE_SUB(lp.last_month, INTERVAL 11 MONTH)
                             AND lp.last_month
   GROUP BY ep.state_id
 ),
@@ -196,52 +202,73 @@ base_metrics AS (
          CASE WHEN ev.evs_2022 > 0 AND ev.evs_2025 IS NOT NULL
               THEN POW(ev.evs_2025 / ev.evs_2022, 1.0 / 3.0) - 1
               ELSE NULL END AS growth_cagr,
-         rc.price_cents_kwh_12m,
-         rc.months_with_price
+         pc.com_price_12m_cents, pc.res_price_12m_cents,
+         pc.com_months_with_price, pc.res_months_with_price
   FROM ev_oltp.state AS st
   LEFT JOIN public_supply AS ps ON ps.state_id = st.state_id
   LEFT JOIN plugin_ev_by_state AS ev ON ev.state_id = st.state_id
-  LEFT JOIN residential_cost AS rc ON rc.state_id = st.state_id
+  LEFT JOIN price_cost AS pc ON pc.state_id = st.state_id
 ),
 component_ranks AS (
   SELECT bm.*,
          PERCENT_RANK() OVER (ORDER BY bm.pressure ASC) AS pressure_pct,
          PERCENT_RANK() OVER (ORDER BY bm.fast_gap ASC) AS fast_gap_pct,
          PERCENT_RANK() OVER (ORDER BY bm.growth_cagr ASC) AS growth_pct,
-         PERCENT_RANK() OVER (ORDER BY bm.price_cents_kwh_12m ASC) AS cost_pct
+         -- ROUND(.., 4) so price ties rank the same way as Part C Gold
+         PERCENT_RANK() OVER (ORDER BY ROUND(bm.com_price_12m_cents, 4) ASC) AS com_cost_pct,
+         PERCENT_RANK() OVER (ORDER BY ROUND(bm.res_price_12m_cents, 4) ASC) AS res_cost_pct
   FROM base_metrics AS bm
 ),
 scored AS (
   SELECT cr.*,
          CASE WHEN cr.pressure IS NOT NULL AND cr.fast_gap IS NOT NULL
                     AND cr.growth_cagr IS NOT NULL
-                    AND cr.price_cents_kwh_12m IS NOT NULL
-              THEN 100.0 * (0.40 * cr.pressure_pct
-                           + 0.25 * cr.fast_gap_pct
-                           + 0.25 * cr.growth_pct
-                           + 0.10 * (1.0 - cr.cost_pct))
-              ELSE NULL END AS gap_score
+                    AND cr.com_price_12m_cents IS NOT NULL
+              THEN 100.0 * (0.40 * cr.pressure_pct + 0.25 * cr.fast_gap_pct
+                           + 0.25 * cr.growth_pct + 0.10 * (1.0 - cr.com_cost_pct))
+              ELSE NULL END AS gap_score,
+         CASE WHEN cr.pressure IS NOT NULL AND cr.fast_gap IS NOT NULL
+                    AND cr.growth_cagr IS NOT NULL
+                    AND cr.res_price_12m_cents IS NOT NULL
+              THEN 100.0 * (0.40 * cr.pressure_pct + 0.25 * cr.fast_gap_pct
+                           + 0.25 * cr.growth_pct + 0.10 * (1.0 - cr.res_cost_pct))
+              ELSE NULL END AS gap_score_res
   FROM component_ranks AS cr
+),
+ranked AS (
+  SELECT sc.*,
+         RANK() OVER (ORDER BY sc.gap_score DESC)     AS rank_com,
+         RANK() OVER (ORDER BY sc.gap_score_res DESC) AS rank_res
+  FROM scored AS sc
 )
 SELECT state_code, state_name, evs_2025, public_ports, dcfc_ports,
        operational_public_stations,
        ROUND(pressure, 2) AS evs_per_public_port,
        ROUND(fast_gap, 2) AS evs_per_dcfc_port,
        ROUND(100.0 * growth_cagr, 2) AS growth_cagr_pct,
-       ROUND(price_cents_kwh_12m, 2) AS res_price_cents_kwh_12m,
-       months_with_price,
+       ROUND(com_price_12m_cents, 2) AS com_price_12m_cents,
+       ROUND(res_price_12m_cents, 2) AS res_price_12m_cents,
+       com_months_with_price, res_months_with_price,
        ROUND(pressure_pct, 4) AS pressure_percentile,
        ROUND(fast_gap_pct, 4) AS fast_gap_percentile,
        ROUND(growth_pct, 4) AS growth_percentile,
-       ROUND(cost_pct, 4) AS cost_percentile,
+       ROUND(com_cost_pct, 4) AS com_cost_percentile,
+       ROUND(res_cost_pct, 4) AS res_cost_percentile,
        ROUND(gap_score, 2) AS gap_score,
        CASE WHEN gap_score >= 75 THEN 'BUILD NOW'
             WHEN gap_score >= 50 THEN 'PILOT'
             WHEN gap_score IS NULL THEN 'REVIEW MISSING DATA'
-            ELSE 'DEPRIORITIZE' END AS decision_gate
-FROM scored
+            ELSE 'DEPRIORITIZE' END AS decision_gate,
+       ROUND(gap_score_res, 2) AS gap_score_res,
+       CASE WHEN gap_score_res >= 75 THEN 'BUILD NOW'
+            WHEN gap_score_res >= 50 THEN 'PILOT'
+            WHEN gap_score_res IS NULL THEN 'REVIEW MISSING DATA'
+            ELSE 'DEPRIORITIZE' END AS decision_gate_res,
+       rank_com, rank_res,
+       (rank_com <= 5 AND rank_res <= 5) AS top5_both
+FROM ranked
 ORDER BY gap_score DESC, state_code
 LIMIT 10;
 -- For a full 51-state reconciliation, remove LIMIT 10 and export the result.
--- Check cost completeness: months_with_price is expected to be 12 where
--- prices are available for the entire trailing-12-month window.
+-- Check cost completeness: com_/res_months_with_price are expected to be 12
+-- where prices are available for each sector's whole trailing-12-month window.
