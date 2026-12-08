@@ -17,7 +17,7 @@ What is kept:
 
 Usage (Cloud Shell, from the repo root):
   mkdir -p /tmp/snap
-  gcloud storage cp "gs://cnde-ev-raw-group3/clean/2026-11-26/*.csv" /tmp/snap/
+  gcloud storage cp "gs://cnde-ev-raw-group3/clean/2026-12-06/*.csv" /tmp/snap/
   python3 Scripts/tests/make_fixtures.py --src /tmp/snap
 """
 

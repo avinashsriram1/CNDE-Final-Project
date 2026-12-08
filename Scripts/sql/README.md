@@ -20,13 +20,19 @@ mode with GTID enforcement (Cloud SQL's settings), using CSVs produced by
 ## Load the shared Cloud SQL database
 
 0. Optional but recommended, Cloud Shell: check the snapshot fits the schema first.
-   `mkdir -p /tmp/snap && gcloud storage cp "gs://cnde-ev-raw-group3/clean/2026-11-26/*.csv" /tmp/snap/ && python3 Scripts/load/preflight_clean_csv.py /tmp/snap`
-1. Workbench: open and run `01_ddl.sql` (first time only), then `02_staging.sql`.
-2. Cloud Shell, repo root: `bash Scripts/load/import_clean_from_gcs.sh 2026-11-26`
+   `mkdir -p /tmp/snap && gcloud storage cp "gs://cnde-ev-raw-group3/clean/2026-12-06/*.csv" /tmp/snap/ && python3 Scripts/load/preflight_clean_csv.py /tmp/snap`
+1. Workbench: run `01_ddl.sql` (first time, or to reload a newer snapshot cleanly; it drops
+   the loaded data, so tell the team first), then `02_staging.sql`.
+2. Cloud Shell, repo root: `bash Scripts/load/import_clean_from_gcs.sh 2026-12-06`
 3. Workbench: run `03_load.sql`. Check the header grid (all `OK`), the unmapped-codes grid
    (empty), and the load report (`staged_rows` = `oltp_rows`).
 4. Workbench: run `04_assertions.sql`. Error rows must all be `PASS`; warn rows are facts
    to explain in the deck.
+5. Workbench: run `07_reconciliation.sql` and export the grid to
+   `Docs/reconciliation_oltp_<snapshot>.csv` for Part C; run `06_analytics.sql` Q5 for the
+   OLTP cross-check of the gap score (COM main, RES check).
+
+Current load: snapshot **2026-12-06** (see `Docs/oltp_load_report.md`).
 
 `03_load.sql` checks headers and cleans staging **before** its typed-upsert transaction; it stops with a readable error if a CSV's columns moved,
 a code has no lookup row, or the import was skipped. In Workbench, run `ROLLBACK;` after a
