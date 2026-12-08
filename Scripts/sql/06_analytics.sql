@@ -133,7 +133,8 @@ ORDER BY public_ports DESC, cd.division_code;
 -- Cost: mean cents/kWh over each sector's latest 12 months in the data.
 --   Main score  = COMMERCIAL (COM) price: closest proxy to what an operator pays.
 --   Check score = RESIDENTIAL (RES) price: same formula, only the cost input swaps.
---   States in the top 5 under both are the most robust recommendations.
+--   States in the top 5 under both (robust_top5, same name as Part C Gold) are the
+--   most robust recommendations.
 -- Percentile ranks ASCEND with each metric: high pressure/fast gap/growth
 -- = high priority; HIGH electricity price = low priority.
 -- Formula: 100*(.40 pressure_pct + .25 fast_gap_pct + .25 growth_pct
@@ -265,7 +266,7 @@ SELECT state_code, state_name, evs_2025, public_ports, dcfc_ports,
             WHEN gap_score_res IS NULL THEN 'REVIEW MISSING DATA'
             ELSE 'DEPRIORITIZE' END AS decision_gate_res,
        rank_com, rank_res,
-       (rank_com <= 5 AND rank_res <= 5) AS top5_both
+       (rank_com <= 5 AND rank_res <= 5) AS robust_top5
 FROM ranked
 ORDER BY gap_score DESC, state_code
 LIMIT 10;
