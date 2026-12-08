@@ -50,4 +50,25 @@ Clean CSVs from a **dated** `clean/YYYY-MM-DD/` folder (never `latest/`) → `gc
 into text staging (`ev_stage`) → `03_load.sql` checks every header, maps codes to surrogate keys,
 and upserts in one transaction → `04_assertions.sql`. Idempotent (a rerun changes nothing);
 upsert-only (rows that vanish upstream are not deleted; rebuild with `01_ddl.sql`).
-First load: snapshot 2026-11-26, 312,353 rows, all checks passed. Evidence: `Docs/oltp_load_report.md`.
+First load: snapshot 2026-11-26, 312,353 rows, all checks passed.
+Reload: snapshot 2026-12-06 on 2026-12-07 (01 → 02 → import → 03 → 04), 329,326 rows. A full
+rebuild with `01_ddl.sql` was required because upserts never delete stations that left the
+newer download. Evidence: `Docs/oltp_load_report.md`.
+
+## D-006 Electricity cost input: commercial main, residential check — DECIDED 2026-12-07 (team)
+Proposed by Part A after the 2026-12-06 snapshot added EIA commercial prices (`sector_id = COM`)
+for all 51 states next to residential (`RES`).
+
+| Aspect | Choice | Why |
+|---|---|---|
+| Main gap score | Cost component uses the trailing 12-month **COM** price | Closest public proxy to what a charging operator pays; fits the business question |
+| Sensitivity check | Same formula with **RES** price (`gap_score_res`, `rank_res`) | Shows whether recommendations depend on the price assumption |
+| Robust shortlist | `robust_top5` = top 5 under both | Safest recommendations for the deck |
+| Column names | `com_price_12m_cents`, `res_price_12m_cents` in Part B (`06`, `07`) and Part C Gold | One contract for Tableau and reconciliation |
+| Price window | Latest 12 months per sector (both end 2026-09 in this snapshot) | Matches Part C Gold |
+
+Limits to state in the deck: cost is only 10% of the score; COM is an EIA state average across
+all commercial customers and excludes demand charges, which matter for DC fast charging.
+Result (06 Q5, 2026-12-06 OLTP run, matches Part C Gold): COM top 5 FL, NJ, TX, NV, LA;
+robust top 5 FL, NJ, NV, LA. Texas is the price-sensitive case (2nd-cheapest COM price,
+27th RES; rank 3 on COM, 6 on RES).
