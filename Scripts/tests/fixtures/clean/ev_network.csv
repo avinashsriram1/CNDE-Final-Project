@@ -1,28 +1,27 @@
 network_id,network_code,network_web
 4,AMPUP,https://ampup.io
-6,AUTEL,https://autelenergy.us
 8,Blink Network,https://blinkcharging.com
-12,CHARGESMART_EV,https://chargesmartev.com
+10,CHARGELAB,https://chargelab.co
 13,CHARGEUP,https://novacharge.net/chargeup/
 17,ChargePoint Network,https://www.chargepoint.com
-21,ENVIROSPARK,https://envirosparkenergy.com
 23,EV Connect,https://www.evconnect.com
-25,EVCHRON,https://www.evchron.com
+27,EVGATEWAY,https://evgateway.com
+34,EVRANGE,https://www.evrange.com
+37,Electrify America,https://www.electrifyamerica.com
 38,FCN,https://francisenergy.com
-39,FLASH,https://www.flashparking.com/products/diversify-parking-revenue/ev-charging-as-a-revenue-stream/
 42,FLO,https://www.flo.com
 43,FORD_CHARGE,https://www.ford.com/support/category/electric-vehicle/charging/public-charging/
+44,FPLEV,https://www.fpl.com/electric-vehicles/evolution.html
 59,LOOP,https://loopglobal.com
-63,NOODOE,https://www.noodoe.com
 64,Non-Networked,
+65,OBE_POWER,https://www.obepower.com
 75,QUICKCHARGE,https://integraenergy.com
 77,RED_E,https://www.redecharge.com
-81,RIVIAN_WAYPOINTS,https://rivian.com/experience/charging
-84,STAY_N_CHARGE,https://www.stayncharge.com
 85,SWTCH,https://swtchenergy.com
 87,TURNONGREEN,https://turnongreen.com
 88,Tesla,https://www.tesla.com/supercharger
 89,Tesla Destination,https://www.tesla.com/destination-charging
 90,UNIVERSAL,https://universalevcharging.com
+92,VIALYNK,https://www.lynkwell.com
 98,ZEFNET,https://www.zefenergy.com
 99,eVgo Network,https://www.evgo.com

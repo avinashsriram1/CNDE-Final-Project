@@ -9,11 +9,15 @@
 --   public_dcfc_ports      ports at gap-universe stations, level DCFC
 --                          (both levels have counts_as_public_supply = TRUE; L1 does not)
 --   plug_in_evs            registrations of fuel types with is_plug_in = TRUE, latest year
---   ev_year                that latest year (2025 for the 2026-11-26 snapshot)
---   res_price_12m_cents    average residential (RES) price over the latest 12 months
---                          in the table; price_from / price_to show the window
+--   ev_year                that latest year (2025 for the 2026-12-06 snapshot)
+--   com_price_12m_cents    average commercial (COM) price over COM's latest 12 months:
+--                          the cost input of the main gap score
+--   res_price_12m_cents    average residential (RES) price over RES's latest 12 months:
+--                          the cost input of the sensitivity check
+--   com_/res_price_from/_to  each sector's own window (same rule as Part C Gold:
+--                          window ends at that sector's latest month)
 --
--- Export for Part C: Docs/reconciliation_oltp_2026-11-26.csv (see Scripts/sql/README.md).
+-- Export for Part C: Docs/reconciliation_oltp_2026-12-06.csv (see Scripts/sql/README.md).
 -- =============================================================================
 
 USE ev_oltp;
@@ -22,10 +26,14 @@ WITH
 latest_year AS (
   SELECT MAX(year) AS ev_year FROM vehicle_registration
 ),
-price_window AS (
-  SELECT DATE_SUB(MAX(period_month), INTERVAL 11 MONTH) AS price_from,
-         MAX(period_month)                              AS price_to
-  FROM electricity_price
+price_window AS (                      -- one window per sector, not one shared MAX
+  SELECT x.sector_code,
+         DATE_SUB(MAX(e.period_month), INTERVAL 11 MONTH) AS price_from,
+         MAX(e.period_month)                              AS price_to
+  FROM electricity_price e
+  JOIN energy_sector x ON x.sector_id = e.sector_id
+  WHERE x.sector_code IN ('COM', 'RES')
+  GROUP BY x.sector_code
 ),
 stations AS (
   SELECT s.state_id,
@@ -55,10 +63,13 @@ evs AS (
   GROUP BY v.state_id
 ),
 prices AS (
-  SELECT e.state_id, ROUND(AVG(e.price_cents_kwh), 4) AS res_price_12m_cents
+  SELECT e.state_id,
+         ROUND(AVG(CASE WHEN x.sector_code = 'COM' THEN e.price_cents_kwh END), 4) AS com_price_12m_cents,
+         ROUND(AVG(CASE WHEN x.sector_code = 'RES' THEN e.price_cents_kwh END), 4) AS res_price_12m_cents
   FROM electricity_price e
-  JOIN energy_sector x ON x.sector_id = e.sector_id AND x.sector_code = 'RES'
-  JOIN price_window w  ON e.period_month BETWEEN w.price_from AND w.price_to
+  JOIN energy_sector x ON x.sector_id = e.sector_id
+  JOIN price_window w  ON w.sector_code = x.sector_code
+                      AND e.period_month BETWEEN w.price_from AND w.price_to
   GROUP BY e.state_id
 )
 SELECT g.state_code,
@@ -69,12 +80,16 @@ SELECT g.state_code,
        COALESCE(pt.public_dcfc_ports, 0)     AS public_dcfc_ports,
        COALESCE(ev.plug_in_evs, 0)           AS plug_in_evs,
        y.ev_year,
+       pr.com_price_12m_cents,
        pr.res_price_12m_cents,
-       w.price_from,
-       w.price_to
+       wc.price_from AS com_price_from,
+       wc.price_to   AS com_price_to,
+       wr.price_from AS res_price_from,
+       wr.price_to   AS res_price_to
 FROM state g
 CROSS JOIN latest_year  y
-CROSS JOIN price_window w
+LEFT JOIN price_window wc ON wc.sector_code = 'COM'
+LEFT JOIN price_window wr ON wr.sector_code = 'RES'
 LEFT JOIN stations st ON st.state_id = g.state_id
 LEFT JOIN ports    pt ON pt.state_id = g.state_id
 LEFT JOIN evs      ev ON ev.state_id = g.state_id

@@ -1,8 +1,6 @@
 agency_id,agency_code,agency_name
 14,DON,Department of Navy
-8,DOE,U.S. Department of Energy
-16,DOI,Department of the Interior
-23,SI,Smithsonian Institution
-3,DEF,Defense Agencies
 4,USDA,U.S. Department of Agriculture
-25,USPS,U.S. Postal Service
+12,DOJ,Department of Justice
+5,DAF,Department of Air Force
+3,DEF,Defense Agencies
