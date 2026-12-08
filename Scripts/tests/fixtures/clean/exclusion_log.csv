@@ -1,12 +1,12 @@
 table,rule,rows_excluded
 station,duplicate station_id (kept latest confirmed),0
-station,state_code not in 50 states + DC,26
+station,state_code not in 50 states + DC,25
 station,expected_date cleared for available (E) station,0
 station_port,station has no port counts (kept in station),6
 station_relation,related station not in station table,112
 vehicle_registration,'United States' total row,10
 vehicle_registration,state name not in 50 states + DC,0
-electricity_price,US total and EIA regional codes,3399
+electricity_price,US total and EIA regional codes,6798
 electricity_price,"price is empty (flagged, not imputed)",2
 electricity_price,price outside 0-100 cents/kWh,0
 electricity_price,duplicate state + month + sector,0
