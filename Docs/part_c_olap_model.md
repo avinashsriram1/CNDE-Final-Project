@@ -2,7 +2,7 @@
 
 **Analytical grain:** one state/territory within the locked 50 states + DC universe; 51 rows in the Gold ranking.  
 **Implementation:** Databricks Unity Catalog, Delta Lake.  
-**Status:** Databricks Bronze, eight core Silver tables, two reference dimensions, and the 51-state Gold analytical mart are implemented. Both Silver price tables passed exact reconciliation to the December 6 clean CSV in Databricks on December 7, 2026. Full December 6 MySQL reconciliation remains pending. A fresh-workspace run and Tableau integration remain unverified.
+**Status:** On December 8, 2026, Databricks published the November 30 station snapshot. Both Gold marts matched the December 6 MySQL benchmark across 51 jurisdictions and all 14 exported fields. The Gold marts also matched each other. Fresh-workspace reproduction and Tableau integration remain unverified.
 
 ## 1. Implemented analytical relationships
 
@@ -105,10 +105,10 @@ The Gold SQL aggregates supply, demand, and prices to state grain before joining
 
 COM is the primary score and decision. RES measures sensitivity to electricity cost and has its own score, rank, and gate. A state is robust Top 5 when it ranks in the Top 5 in both scenarios. Gates are `BUILD NOW` at 75 or higher, `PILOT` at 50 or higher, and `DEPRIORITIZE` below 50. Missing required inputs are flagged for review. See the [handoff field contract](part_c_handoff.md#2-output-contract-for-part-d--tableau).
 
-**Decision-support scope:** The mart ranks state-level expansion priorities using retail electricity prices as a proxy for site tariffs.
+**Decision-support scope:** The mart ranks state-level expansion priorities using retail electricity prices as a proxy for site tariffs. In the December 8 publication, Florida, New Jersey, Nevada, and Louisiana ranked in the Top 5 under both scenarios.
 
 ## 4. Productionization follow-ups
 
 - State and Vehicle Fuel Type dimensions have been implemented and validated. Remaining productionization work includes fresh-workspace reproducibility testing, optional additional lookup dimensions, and automated source staging.
 - Consider a star-schema serving mart with explicit `dim_state`, `dim_year`, `dim_charging_level` and state-month / state-year fact summaries if Tableau requires flexible dimensional slicing. These are **proposed**, not currently deployed.
-- Preserve dated lineage: November 24 raw and November 26 clean references for stations and registrations, December 6 raw and clean for prices (clean run `202612070307492`). Source SHA-256 verification remains pending.
+- Stations use raw `2026-11-30` and station-related clean tables from `clean/2026-12-06/` (station run `202612010004271`). Registrations use raw `2026-11-24` and the existing November 26 clean reference. The 2025 plug-in EV totals and EV year from those registrations matched the December 6 benchmark across all 51 jurisdictions. Electricity uses raw and clean `2026-12-06` (price run `202612070307492`). A source-wide SHA-256 audit remains unverified.

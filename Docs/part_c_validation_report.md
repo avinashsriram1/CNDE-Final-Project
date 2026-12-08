@@ -1,20 +1,20 @@
 # Part C — Databricks Medallion Validation Report
 
 **Project:** CNDE EV Charging Infrastructure Gap Analysis — Group 3  
-**Updated:** 2026-12-07 (US Central)
+**Updated:** 2026-12-08 (US Central)
 
 **Platform:** Databricks Free Edition, Unity Catalog / Delta Lake  
-**Data lineage:** Stations and registrations remain on raw `2026-11-24` (manifest run `20261124T231504Z`) and their existing `clean/2026-11-26/` references. Electricity alone uses the `2026-12-06` EIA raw snapshot and matching Part A clean CSV. Every row in the dated clean electricity CSV carries `loaded_run_id = 202612070307492`.
+**Data lineage:** Stations use raw `2026-11-30` and the station-related CSVs in `clean/2026-12-06/` (station run `202612010004271`). Registrations retain raw `2026-11-24` (manifest run `20261124T231504Z`) and the November 26 clean reference. Electricity uses the December 6 EIA raw and clean snapshots (price run `202612070307492`).
 
-**Scope:** Databricks observations below apply to these mixed-version inputs. Exact Silver price reconciliation to the December 6 clean CSV passed on December 7, 2026. Full reconciliation against the December 6 MySQL snapshot remains pending.
+**Scope:** Databricks Section H passed the exact Silver price comparison on December 7. The December 8 station run passed preflight, recorded all 15 Delta checkpoints, published the November 30 station snapshot, and passed the December 6 MySQL benchmark check for both Gold marts.
 
 ## 1. Raw → Bronze ingestion
 
-The source files are staged in `/Volumes/workspace/cnde_bronze/raw_files/`. The existing November manifest applies to the station and registration inputs. The updated prices use `eia_prices_retail_sales.json.gz` with a Bronze batch date of `2026-12-06`, sourced from `gs://cnde-ev-raw-group3/raw/2026-12-06/eia_prices/retail_sales.json.gz`. A file-by-file SHA-256 audit remains pending.
+The source files are staged in `/Volumes/workspace/cnde_bronze/raw_files/`. The station refresh uses `raw_2026-11-30_afdc_stations_stations.json.gz`. The earlier November manifest applies to the registration inputs. Electricity uses `eia_prices_retail_sales.json.gz` with a Bronze batch date of `2026-12-06`, sourced from `gs://cnde-ev-raw-group3/raw/2026-12-06/eia_prices/retail_sales.json.gz`. The station preflight verified the MySQL benchmark SHA-256. An audit of every staged source file remains unverified.
 
 | Source / Bronze Delta table | Rows | Snapshot |
 |---|---:|---|
-| NREL/AFDC stations → `cnde_bronze.bronze_stations` | 91,776 | 2026-11-24 |
+| NREL/AFDC stations → `cnde_bronze.bronze_stations` | 92,166 | 2026-11-30 |
 | AFDC registrations → `cnde_bronze.bronze_registrations` | 520 | 2026-11-24 |
 | EIA prices → `cnde_bronze.bronze_prices` | 38,316 (19,158 COM + 19,158 RES) | 2026-12-06 |
 
@@ -22,21 +22,21 @@ The November manifest lists the original 2016–2025 registration HTML files. Br
 
 ## 2. Bronze → Silver transformations
 
-The `PartC_02_Bronze_to_Silver.py` notebook writes Bronze-derived facts to `workspace.cnde_silver_rebuilt`. Its separate original-price refresh reads the dated Part A clean CSV into `workspace.cnde_silver.electricity_price`.
+The December 8 station notebook updated six tables in each Silver schema. Original Silver loaded the December 6 clean station CSVs. Rebuilt Silver independently derived the same tables from the November 30 raw station file. Preflight checked row counts, unique non-null keys, referential integrity, and exact agreement across the six station tables.
 
 | Rebuilt table | Rows | Primary / composite keys | Null keys | Result |
 |---|---:|---|---:|---|
-| `station` | 91,750 | 91,750 | 0 | PASS |
-| `station_port` | 93,557 | 93,557 | 0 | PASS |
+| `station` | 92,141 | 92,141 | 0 | PASS |
+| `station_port` | 93,953 | 93,953 | 0 | PASS |
 | `vehicle_registration` | 6,120 | 6,120 | 0 | PASS |
 | `electricity_price` | 31,516 | 31,516 | 0 | PASS (counts, keys, and exact CSV comparison) |
-| `station_connector` | 103,852 | 103,852 | 0 | PASS |
+| `station_connector` | 104,279 | 104,279 | 0 | PASS |
 | `station_relation` | 1,088 | 1,088 | 0 | PASS |
 | `ev_network` | 99 | 99 | 0 | PASS |
 | `federal_agency` | 29 | 29 | 0 | PASS |
-| **Total (eight tables)** | **328,011** | | | |
+| **Total (eight tables)** | **329,225** | | | |
 
-**Observed exclusion / transformation results:** Stations: 91,776 raw → 91,750 retained; 0 duplicate station IDs removed and 26 non-51-state stations excluded. Electricity prices: 38,316 raw → 31,516 retained (15,759 COM and 15,757 RES). Each sector has 51 jurisdictions, with all 12 months present per jurisdiction from October 2025 through September 2026. Registrations: 520 wide rows → 510 state-year rows after removing 10 United States aggregates → 6,120 long-grain registration rows (51 states × 10 years × 12 fuels). The United States annual totals matched sums of state values.
+**Observed exclusion / transformation results:** Stations: 92,166 unique raw station IDs → 92,141 stations retained across 50 states and DC. Electricity prices: 38,316 raw → 31,516 retained (15,759 COM and 15,757 RES). Each sector has 51 jurisdictions, with all 12 months present per jurisdiction from October 2025 through September 2026. Registrations: 520 wide rows → 510 state-year rows after removing 10 United States aggregates → 6,120 long-grain registration rows (51 states × 10 years × 12 fuels). The United States annual totals matched sums of state values.
 
 **Prior-snapshot business-field reconciliation:** `vehicle_registration` and the former RES-only `electricity_price` returned zero differences in both directions; `station_port` was likewise compared by all three fields with 0 differences; `station` was compared against the existing Silver snapshot across all 26 columns, with 0 differences. Network and federal-agency counts and station foreign-key IDs were verified; reference-ID mismatches = 0.
 
@@ -62,23 +62,31 @@ The `PartC_02_Bronze_to_Silver.py` notebook writes Bronze-derived facts to `work
 - COM provides the primary cost proxy and RES the sensitivity check, using separate average cents/kWh values and cost percentiles over the same trailing 12 months. The cost rank uses four-decimal average prices to preserve ties. Scores, ranks, and gates use unrounded percentiles. Both rankings use RANK(), with equal scores sharing the same rank. Gates are `BUILD NOW` at 75 or higher, `PILOT` at 50 or higher, and `DEPRIORITIZE` below 50. Missing inputs are flagged for review.
 - `gap_score`, `cost_percentile`, `months_with_price`, and `decision_gate` expose the COM results. See the [handoff field contract](part_c_handoff.md#2-output-contract-for-part-d--tableau) for the scenario-specific fields.
 
-**Observed Databricks results for the mixed-version inputs:** 51 rows and 51 distinct state codes, no missing COM or RES scores, zero primary score mismatches, and four states in the Top 5 under both scenarios. Full-row `EXCEPT ALL` across the two Gold tables returned zero differences in each direction.
+**Observed December 8 publication:** Both Gold marts contained 51 rows with unique, non-null jurisdiction keys and complete COM and RES scores. The notebook captured pre-publication versions for all 15 targets, including Bronze stations at version 1, original Gold at version 3, and rebuilt Gold at version 6. Published-table validation passed after the writes.
 
-| COM rank | State | COM score | Top 5 under both scenarios |
-|---:|---|---:|---|
-| 1 | Florida | 82.7 | Yes |
-| 2 | New Jersey | 81.4 | Yes |
-| 3 | Texas | 79.1 | |
-| 4 | Nevada | 79.0 | Yes |
-| 5 | Louisiana | 76.2 | Yes |
+| Comparison | Left only | Right only |
+|---|---:|---:|
+| Published original Gold vs December 6 MySQL CSV, all 14 exported fields | 0 | 0 |
+| Published rebuilt Gold vs December 6 MySQL CSV, all 14 exported fields | 0 | 0 |
+| Published original vs rebuilt Gold, full-row `EXCEPT ALL` | 0 | 0 |
 
-These rankings and counts describe the observed run and can change with future inputs. The prior November OLTP comparison against `Docs/reconciliation_oltp_2026-11-26.csv` returned zero mismatches across 255 aggregate checks. That RES-only Gold run reported 5 BUILD NOW, 22 PILOT, and 24 DEPRIORITIZE decisions. Its Top 10 were FL, NJ, LA, NV, CO, TX, AZ, DE, WA, and MI.
+The [December 6 MySQL benchmark](https://github.com/avinashsriram1/CNDE-Final-Project/blob/8c5e02a3c2cbddacce801b1a6519f337d92a059e/Docs/reconciliation_oltp_2026-12-06.csv) covers jurisdiction identity, station and port aggregates, 2025 plug-in EV totals and EV year, and both 12-month price averages and windows. The registration inputs remained on the earlier snapshot, and the exported 2025 totals and year matched in every jurisdiction. The full-row Gold comparison also covers growth, scores, and ranks.
+
+| State | COM score | COM rank | RES score | RES rank | Top 5 in both |
+|---|---:|---:|---:|---:|---|
+| Florida | 82.7 | 1 | 82.5 | 1 | Yes |
+| New Jersey | 81.4 | 2 | 81.4 | 2 | Yes |
+| Texas | 79.1 | 3 | 74.1 | 6 | |
+| Nevada | 79.0 | 4 | 78.4 | 4 | Yes |
+| Louisiana | 76.2 | 5 | 79.0 | 3 | Yes |
+| Colorado | 76.1 | 6 | 75.7 | 5 | |
+
+**Historical comparison:** The prior November OLTP comparison against `Docs/reconciliation_oltp_2026-11-26.csv` returned zero mismatches across 255 aggregate checks. That RES-only Gold run reported 5 BUILD NOW, 22 PILOT, and 24 DEPRIORITIZE decisions. Its Top 10 were FL, NJ, LA, NV, CO, TX, AZ, DE, WA, and MI.
 
 ## 4. Outstanding validation
 
-1. Complete reconciliation against the December 6 MySQL snapshot. Its newer station and registration inputs must be accounted for when comparing supply, demand, growth, cost, and the resulting scores.
-2. Verify a fresh-workspace run and the manually staged source files. Historical screenshots and CSV exports remain evidence for their captured runs.
-3. Verify the Tableau connection or extract route under decision D-002. The score prioritizes states using average retail rates as a proxy for charging-site tariffs.
+1. Verify fresh-workspace reproduction and complete the source-file SHA-256 audit.
+2. Verify the Tableau connection or extract route under decision D-002.
 
 ## 5. Evidence locations and reproduction
 
@@ -89,5 +97,7 @@ These rankings and counts describe the observed run and can change with future i
 - `Scripts/databricks/05_validation.sql` — compact, read-only repeatable checks accompanying this report.
 - `Scripts/databricks/06_reference_dimensions.sql` — state and vehicle fuel type dimensions sourced from Part A clean CSVs.
 - `Scripts/databricks/07_optional_gold_reconciliation.sql` — optional full-row comparison when both COM/RES Gold tables exist.
+- `Scripts/databricks/PartC_08_Station_Supply_Refresh.py` — station refresh, pre-publication Delta checkpoint, and published MySQL and Gold reconciliation.
+- The December 8 Databricks checkpoint and results screenshots record the 15 target versions, the three published comparisons, and the COM/RES shortlist. See the [station refresh handoff](part_c_handoff.md#november-30-station-only-refresh) for repeat-run instructions.
 
 **Safety:** SQL using `CREATE OR REPLACE TABLE` can replace the named Gold output; do not run the original Gold creation script against a table with changes unless approved. Rebuilt outputs are intentionally in separate schema/table names.
