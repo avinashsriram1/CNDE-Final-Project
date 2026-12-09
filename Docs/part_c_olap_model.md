@@ -2,7 +2,7 @@
 
 **Analytical grain:** one state/territory within the locked 50 states + DC universe; 51 rows in the Gold ranking.  
 **Implementation:** Databricks Unity Catalog, Delta Lake.  
-**Status:** Databricks Bronze, eight core Silver tables, two reference dimensions, and the 51-state Gold analytical mart have been implemented and validated. Full clean-workspace reproduction and Tableau integration remain pending.
+**Status:** On December 8, 2026, Databricks published the November 30 station snapshot. Both Gold marts matched the December 6 MySQL benchmark across 51 jurisdictions and all 14 exported fields. The Gold marts also matched each other. Fresh-workspace reproduction and Tableau integration remain unverified.
 
 ## 1. Implemented analytical relationships
 
@@ -70,13 +70,16 @@ erDiagram
         bigint evs_2025
         bigint public_ports
         bigint dcfc_ports
-        double gap_score
+        double gap_score_com
+        double gap_score_res
+        int rank_com
+        int rank_res
         string decision_gate
     }
 ```
 
 
-**Physical vs conceptual:** Ten Delta tables are now materialized in `workspace.cnde_silver_rebuilt`, including eight core Silver tables and two reference dimensions (`state` and `vehicle_fuel_type`). Both reference dimensions are sourced directly from Part A's dated clean CSV snapshot. All eight core tables passed their reconciliation checks, and the rebuilt Gold table uses the two Silver reference dimensions. The complete Kimball Star Schema remains a conceptual extension, not a deployed component.
+**Physical vs conceptual:** Ten Delta tables are now materialized in `workspace.cnde_silver_rebuilt`, including eight core Silver tables and two reference dimensions (`state` and `vehicle_fuel_type`). Both reference dimensions are sourced directly from Part A's dated clean CSV snapshot. The rebuilt Gold table uses both Silver reference dimensions. Section H compared all 31,516 rows in each Silver price table against the dated clean CSV and returned zero differences in both directions. The complete Kimball Star Schema remains a conceptual extension, not a deployed component.
 `.
 
 ## 2. Row grains and transformations
@@ -91,19 +94,21 @@ erDiagram
 | Silver station_connector | one station × connector code | `station_id`, `connector_code` | bridge table, nested array exploded |
 | Silver station_relation | one station × related station | `station_id`, `related_station_id` | bridge table, validates both ends |
 | Silver vehicle_registration | one state × year × fuel | `state_code`, `year`, `fuel_type_id` | EV/PHEV demand + growth |
-| Silver electricity_price | one state × calendar month × sector | `state_code`, `period_month`, `sector_id` | trailing-12-month residential cost proxy |
+| Silver electricity_price | one state × calendar month × sector | `state_code`, `period_month`, `sector_id` | COM primary and RES sensitivity prices |
 | Gold state_gap_score | one state | `state_code` | 51-state priority scoring mart |
 
 This is a **state-level analytical mart over normalized Silver facts**, not an assertion that a complete surrogate-key Kimball star schema was deployed. The diagram documents implemented logical relationships and the implemented reference dimensions and conceptual relationships.
 
 ## 3. Gold state-ranking calculation
 
-The Gold SQL first separately aggregates supply, demand, and cost to **state grain** so that joining their tables cannot multiply port or registration facts. It computes (i) EVs per public port, (ii) EVs per DCFC port, (iii) 2022→2025 plug-in EV CAGR, (iv) most recent 12-month residential cents/kWh, then applies `PERCENT_RANK` percentiles over 51 states. Higher pressure/fast-gap/growth scores favor building; higher residential cost reduces priority. Thresholds are `BUILD NOW` ≥75, `PILOT` ≥50, `DEPRIORITIZE` otherwise, and missing required inputs are flagged.
+The Gold SQL aggregates supply, demand, and prices to state grain before joining. Both scenarios use the same pressure, fast charging gap, and 2022–2025 EV growth CAGR percentiles with weights of 40%, 25%, and 25%. The remaining 10% uses inverse price percentile, computed independently from the COM and RES averages over the latest 12 months. The cost rank uses four-decimal price means, and the score uses the resulting percentiles at full precision.
 
-**Decision-support scope:** Different states may have similar scores; the metric ranks state-level expansion priorities. It does not locate a charger at a street address, model EV charging utilization, or use commercial operating tariffs.
+COM is the primary score and decision. RES measures sensitivity to electricity cost and has its own score, rank, and gate. A state is robust Top 5 when it ranks in the Top 5 in both scenarios. Gates are `BUILD NOW` at 75 or higher, `PILOT` at 50 or higher, and `DEPRIORITIZE` below 50. Missing required inputs are flagged for review. See the [handoff field contract](part_c_handoff.md#2-output-contract-for-part-d--tableau).
+
+**Decision-support scope:** The mart ranks state-level expansion priorities using retail electricity prices as a proxy for site tariffs. In the December 8 publication, Florida, New Jersey, Nevada, and Louisiana ranked in the Top 5 under both scenarios.
 
 ## 4. Productionization follow-ups
 
 - State and Vehicle Fuel Type dimensions have been implemented and validated. Remaining productionization work includes fresh-workspace reproducibility testing, optional additional lookup dimensions, and automated source staging.
 - Consider a star-schema serving mart with explicit `dim_state`, `dim_year`, `dim_charging_level` and state-month / state-year fact summaries if Tableau requires flexible dimensional slicing. These are **proposed**, not currently deployed.
-- Record lineage and snapshot governance: GCS raw `2026-11-24` ingestion; cleaned Part A snapshot `2026-11-26`; Databricks Bronze/Silver/Gold run dates. Demonstrate source SHA-256 before claiming byte-for-byte provenance.
+- Stations use raw `2026-11-30` and station-related clean tables from `clean/2026-12-06/` (station run `202612010004271`). Registrations use raw `2026-11-24` and the existing November 26 clean reference. The 2025 plug-in EV totals and EV year from those registrations matched the December 6 benchmark across all 51 jurisdictions. Electricity uses raw and clean `2026-12-06` (price run `202612070307492`). A source-wide SHA-256 audit remains unverified.

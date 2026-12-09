@@ -5,7 +5,7 @@ Cloud Native Data Engineering (CNDE) Final Project, Group 3: Norah Alshahrani, A
 **Business question:** where should a charging network operator build its next public stations? We combine existing charger supply (NREL/AFDC stations API), EV demand (AFDC state registrations), and operating-cost proxy (EIA electricity prices) into an explainable, state-level gap score, delivered through a Tableau dashboard.
 
 
-> **Status (2026-12-05):** Part B's MySQL OLTP reference and Part C's Databricks Bronze → Silver → Gold pipeline have been implemented and validated. Tableau connectivity and final dashboard delivery remain pending.
+> **Status (2026-12-08):** Part C published the November 30 station snapshot in Databricks. Both published Gold tables matched the December 6 MySQL benchmark. Fresh-workspace reproduction and Tableau integration remain unverified.
 
 
 ## Architecture
@@ -27,7 +27,7 @@ CI: GitHub Actions (ruff, pytest, local mysql:8.4 service container, docker buil
 **Operational implementation:** The original PostgreSQL plan was superseded by team decision [D-004](Docs/decisions.md): a populated shared Cloud SQL MySQL 8.4 instance with a local `mysql:8.4` reproduction target. Clean GCS snapshots land in `ev_stage` and are typed/upserted into `ev_oltp` per [D-005](Docs/decisions.md); see the [SQL guide](Scripts/sql/README.md), [OLTP architecture trade-offs](Docs/architecture_tradeoffs.md), and [SQL validation evidence](Docs/validation_results.md). Part B's 05 DML and 06 analytics scripts are in `Scripts/sql/`. Do not run destructive `01_ddl.sql` against the populated shared instance.
 
 
-**Analytical status:** Part C successfully implemented and validated the Databricks Medallion pipeline, including 3 Bronze tables, 8 rebuilt Silver Delta tables, and a 51-state Gold Gap Score. The end-to-end Gold reconciliation returned 0 differences in both directions. See [Part C Architecture](Docs/part_c_architecture.md), [OLAP Model](Docs/part_c_olap_model.md), and [Validation Report](Docs/part_c_validation_report.md). Tableau integration remains pending.
+**Analytical status:** Part C produces a 51-jurisdiction Gold Gap Score with commercial electricity as the primary cost input and residential electricity as a sensitivity check. On December 8, 2026, both published Gold tables matched all 14 fields of the December 6 MySQL benchmark in both directions. The Gold tables also matched each other. Florida, New Jersey, Nevada, and Louisiana ranked in the Top 5 under both scenarios. See the [Part C Architecture](Docs/part_c_architecture.md), [OLAP Model](Docs/part_c_olap_model.md), and [Validation Report](Docs/part_c_validation_report.md).
 
 
 ## Repository layout
@@ -152,35 +152,15 @@ python -m Scripts.profiling.profile_raw --raw-root raw --out Docs/profiling_repo
 
 ### Databricks Part C Reproduction
 
-**Source snapshots:**
-- Raw data: GCS, 2026-11-24
-- Clean reference CSVs: GCS, 2026-11-26
+**Published source snapshots**
 
-**Execution order:**
-1. `Scripts/databricks/PartC_01_Bronze_Ingestion.py`
-2. `Scripts/databricks/06_reference_dimensions.sql`
-3. `Scripts/databricks/PartC_02_Bronze_to_Silver.py`
-4. `Scripts/databricks/04_gold_end_to_end_test.sql`
-5. `Scripts/databricks/05_validation.sql`
-6. `Scripts/databricks/07_optional_gold_reconciliation.sql` (**optional**, only when the original benchmark Gold exists)
+- Stations use raw `2026-11-30` and the December 6 clean station tables (run `202612010004271`).
+- Registrations use raw `2026-11-24` and the November 26 clean reference. The 2025 plug-in EV totals and EV year matched the MySQL benchmark in every jurisdiction.
+- Electricity uses raw and clean `2026-12-06` (run `202612070307492`). Databricks Section H returned zero differences each way for both 31,516-row Silver price tables on December 7.
 
-**Validated results:**
-- Bronze: 3 Delta tables.
-- Silver: 8 core tables (312,252 records) plus 2 reference dimensions.
-- Data quality: primary key, null, and referential integrity checks passed.
-- Silver reconciliation: 0 differences in tested fields.
-- Gold: 51-state Gap Score.
-- Final bidirectional Gold reconciliation: 0/0 differences.
-- GitHub CI: lint-and-test and oltp-load passed.
+Use the [station-only refresh notebook](Scripts/databricks/PartC_08_Station_Supply_Refresh.py) and [handoff runbook](Docs/part_c_handoff.md#november-30-station-only-refresh) to repeat the station validation in the existing workspace. The notebook source defaults to `publish=false`. The [architecture run order](Docs/part_c_architecture.md#baseline-initialization-and-station-refresh) documents baseline initialization and the subsequent station refresh.
 
-**Prerequisites and limitations:**
-- Raw files and Part A reference CSVs must be staged in the Databricks Volume.
-- Silver comparisons with previously loaded reference tables are optional.
-- Optional historical Gold comparison requires the original reference Gold table.
-- A completely fresh-workspace reproduction is not yet verified.
-- Tableau integration is owned by Part D.
-
-For details, see [Part C Handoff](Docs/part_c_handoff.md) and [Validation Report](Docs/part_c_validation_report.md).
+Fresh-workspace reproduction and Tableau integration remain unverified.
 
 
 ## Teardown and cost
