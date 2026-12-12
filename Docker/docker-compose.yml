@@ -1,4 +1,4 @@
-# Local stack. Part D owns this file; Part B2 (T1-4) added the mysql service.
+# Local MySQL 8.4 that mirrors the Cloud SQL OLTP store (reproduction and testing).
 #
 # From the repo root on a fresh clone:
 #   cp Docker/.env.example Docker/.env      # then set DB_HOST=127.0.0.1, DB_PORT=3306,

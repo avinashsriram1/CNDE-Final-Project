@@ -31,7 +31,7 @@ NREL_BASE_URLS = [
     "https://developer.nrel.gov/api/alt-fuel-stations/v1.json",
 ]
 STATIONS_PARAMS = {"fuel_type": "ELEC", "status": "all", "country": "US", "limit": "all"}
-STATIONS_PII_FIELDS = ["station_phone"]  # removed before anything is saved (GOV-01)
+STATIONS_PII_FIELDS = ["station_phone"]  # removed before anything is saved (no PII)
 STATIONS_MIN_ROWS = 50_000
 
 # Source 2: EIA API v2, electricity retail sales (price by state and month)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Load a folder of clean CSVs into a local MySQL 8.4 the same way Cloud SQL does (T1-3).
+# Load a folder of clean CSVs into a local MySQL 8.4 the same way Cloud SQL does.
 #
 #   01_ddl.sql -> 02_staging.sql -> LOAD DATA LOCAL INFILE per file -> 03_load.sql -> 04_assertions.sql
 #

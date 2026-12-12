@@ -1,4 +1,4 @@
-"""Ingestion unit tests (Part A). Fake responses only: no internet, keys, or GCP needed."""
+"""Ingestion unit tests. Fake responses only: no internet, keys, or GCP needed."""
 
 import pytest
 import requests

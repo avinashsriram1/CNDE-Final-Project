@@ -1,8 +1,8 @@
 -- =============================================================================
--- 07_reconciliation.sql  |  OLTP numbers per state for Part C to reconcile (PRO-06)
--- Part B2. Read-only: one SELECT on ev_oltp, safe on the shared Cloud SQL instance.
+-- 07_reconciliation.sql  |  OLTP numbers per state for the lakehouse reconciliation
+-- Read-only: one SELECT on ev_oltp, safe on the shared Cloud SQL instance.
 --
--- One row per state (all 51), so Part C can compare Silver/Gold to the OLTP store:
+-- One row per state (all 51), so Databricks can compare Silver/Gold to the OLTP store:
 --   total_stations         every station in the state, any status or access
 --   gap_universe_stations  available (status E) and public stations
 --   public_l2_ports        ports at gap-universe stations, level L2
@@ -14,10 +14,10 @@
 --                          the cost input of the main gap score
 --   res_price_12m_cents    average residential (RES) price over RES's latest 12 months:
 --                          the cost input of the sensitivity check
---   com_/res_price_from/_to  each sector's own window (same rule as Part C Gold:
+--   com_/res_price_from/_to  each sector's own window (same rule as the Gold mart:
 --                          window ends at that sector's latest month)
 --
--- Export for Part C: Docs/reconciliation_oltp_2026-12-06.csv (see Scripts/sql/README.md).
+-- Export: Docs/reconciliation_oltp_2026-12-06.csv (see Scripts/sql/README.md).
 -- =============================================================================
 
 USE ev_oltp;

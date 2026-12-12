@@ -1,4 +1,4 @@
-"""Cleaning unit tests (Part A). Small hand-made inputs that cover each rule."""
+"""Cleaning unit tests. Small hand-made inputs that cover each rule."""
 
 import pandas as pd
 import pytest

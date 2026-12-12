@@ -1,7 +1,6 @@
-# Runtime dependencies. Add packages in the PR that first needs them
-# (e.g. google-cloud-storage in W1-4, psycopg in W1-6).
+# Runtime dependencies.
 requests>=2.32
 pandas>=2.2
 python-dotenv>=1.0
-google-cloud-storage>=2.18   # W1-4 raw zone upload
+google-cloud-storage>=2.18   # raw zone upload
 lxml>=5.0                    # pandas.read_html for the registrations scrape

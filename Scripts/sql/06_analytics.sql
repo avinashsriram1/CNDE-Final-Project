@@ -1,8 +1,8 @@
 -- =============================================================================
--- 06_analytics.sql | Part B1/B3 | EV Charging Gap Analysis (OLTP cross-check)
+-- 06_analytics.sql | EV Charging Gap Analysis (OLTP cross-check)
 -- Target: MySQL 8.4 / ev_oltp. SELECT-only (safe on shared Cloud SQL).
--- Source: Scripts/sql/01_ddl.sql. Gap score v0 per Docs/part_b_handoff.md.
--- IMPORTANT: Part C's Gold layer is the source of truth for published gap scores.
+-- Source: Scripts/sql/01_ddl.sql. Gap score method: README.md, section 6.
+-- IMPORTANT: the Databricks Gold mart is the source of truth for published gap scores.
 -- This script is the OLTP reference implementation for cross-reconciliation.
 -- =============================================================================
 USE ev_oltp;
@@ -133,7 +133,7 @@ ORDER BY public_ports DESC, cd.division_code;
 -- Cost: mean cents/kWh over each sector's latest 12 months in the data.
 --   Main score  = COMMERCIAL (COM) price: closest proxy to what an operator pays.
 --   Check score = RESIDENTIAL (RES) price: same formula, only the cost input swaps.
---   States in the top 5 under both (robust_top5, same name as Part C Gold) are the
+--   States in the top 5 under both (robust_top5, same name as the Gold mart) are the
 --   most robust recommendations.
 -- Percentile ranks ASCEND with each metric: high pressure/fast gap/growth
 -- = high priority; HIGH electricity price = low priority.
@@ -172,7 +172,7 @@ plugin_ev_by_state AS (
   FROM plugin_ev_by_year
   GROUP BY state_id
 ),
-latest_price_period AS (            -- per sector, like Part C Gold
+latest_price_period AS (            -- per sector, like the Gold mart
   SELECT es.sector_code, MAX(ep.period_month) AS last_month
   FROM ev_oltp.electricity_price AS ep
   JOIN ev_oltp.energy_sector AS es ON es.sector_id = ep.sector_id
@@ -215,7 +215,7 @@ component_ranks AS (
          PERCENT_RANK() OVER (ORDER BY bm.pressure ASC) AS pressure_pct,
          PERCENT_RANK() OVER (ORDER BY bm.fast_gap ASC) AS fast_gap_pct,
          PERCENT_RANK() OVER (ORDER BY bm.growth_cagr ASC) AS growth_pct,
-         -- ROUND(.., 4) so price ties rank the same way as Part C Gold
+         -- ROUND(.., 4) so price ties rank the same way as the Gold mart
          PERCENT_RANK() OVER (ORDER BY ROUND(bm.com_price_12m_cents, 4) ASC) AS com_cost_pct,
          PERCENT_RANK() OVER (ORDER BY ROUND(bm.res_price_12m_cents, 4) ASC) AS res_cost_pct
   FROM base_metrics AS bm

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-time GitHub setup for K2 / ADM-04 / GOV-02. Run by the repo admin (Avinash)
+# One-time GitHub setup (branch protection, required checks, secret scanning). Run by the repo admin (Avinash)
 # AFTER the scaffold PR has merged and CI has run at least once on main
 # (the required check "lint-and-test" must exist before it can be required).
 #

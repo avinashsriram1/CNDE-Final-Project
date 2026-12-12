@@ -1,53 +1,44 @@
-# Part B — OLTP SQL Runtime Validation
+# SQL execution evidence: DML and analytics
 
-**Scope:** `Scripts/sql/05_dml_demo.sql` and `Scripts/sql/06_analytics.sql` on shared Cloud SQL MySQL 8.4 (`ev_oltp`).  
-**Performed by:** Zhehao (Jack) Zhang.  
-**Recorded:** 2026-12-05.
+Evidence for [`05_dml_demo.sql`](../Scripts/sql/05_dml_demo.sql) and [`06_analytics.sql`](../Scripts/sql/06_analytics.sql), run in MySQL Workbench on the shared Cloud SQL database (`ev_oltp`). Screenshots are in [`screenshots/`](screenshots/SCREENSHOT_INDEX.md).
 
-## 05 — DML and constraint testing
+## 05: DML and constraint tests
 
-The main demonstration inserted a clearly marked fake station (`station_id = 999000001`) together with a `station_port` and `station_connector` row, then tested UPDATE, an upsert, parent DELETE and child-row `ON DELETE CASCADE` behavior in a transaction. `ROLLBACK;` was executed; no change to the three table counts was observed.
+The demonstration inserts a clearly marked test station (`station_id = 999000001`) with one port row and one connector row. It then runs an UPDATE, an upsert (`INSERT … ON DUPLICATE KEY UPDATE`) and a parent DELETE that cascades to the child rows. Everything runs inside one transaction, which ends with `ROLLBACK`, so the shared data is unchanged.
 
-After team approval, each deliberately failing INSERT was executed independently in MySQL Workbench. The **expected** error is the evidence of the protection working:
+Three deliberately invalid inserts were then run one at a time. Each was rejected by the schema, and the expected error is the evidence that the protection works:
 
-| Test | Invalid operation | Actual MySQL error | Result |
+| Test | Invalid operation | MySQL error | Result |
 |---|---|---|---|
-| A — CHECK | `station_port.port_count = 0` | **3819** (`ck_port_count`) | PASS |
-| B — FOREIGN KEY | `station.state_id = 255` (nonexistent) | **1452** (`fk_station_state`) | PASS |
-| C — UNIQUE | Duplicate `station_status.status_code = 'E'` | **1062** (`uq_station_status_code`) | PASS |
+| CHECK | `station_port.port_count = 0` | **3819** (`ck_port_count`) | Rejected |
+| FOREIGN KEY | `station.state_id = 255` (no such state) | **1452** (`fk_station_state`) | Rejected |
+| UNIQUE | A second `station_status.status_code = 'E'` | **1062** (`uq_station_status_code`) | Rejected |
 
-Final read-only verification after testing:
+Final read-only check after testing:
 
-| Table / condition | Result |
+| Table or condition | Result |
 |---|---:|
 | `ev_oltp.station` | 91,750 |
 | `ev_oltp.station_port` | 93,557 |
 | `ev_oltp.station_connector` | 103,852 |
 | `station_id IN (999000001, 999000002)` | **0 rows** |
 
-These values match the previously recorded baseline for the shared snapshot. The named constraint errors and final counts were observed in actual Workbench Action Output and result grids; no invalid insert was committed.
+These counts equal the baseline taken before testing, so no test row was committed. The tests were run before the database was reloaded with the final snapshot, which is why the counts are lower than the final 92,141 stations. The constraint behaviour does not depend on the snapshot.
 
-**Evidence image filenames (to be attached in `Docs/screenshots/`):**
-- `05_dml_validation.png` — original DML validation result grids
-- `05_constraint_validation.png` — one composite of actual 3819, 1452 and 1062 Action Output screenshots
-- `05_final_row_counts.png` — final read-only verification grids
+The invalid inserts stay commented out in the script, so a normal run of `05_dml_demo.sql` never fails on purpose.
 
-## 06 — OLTP analytics
+## 06: analytics queries
 
-The five queries in `Scripts/sql/06_analytics.sql` were run in Workbench:
-- Q1 — plug-in EV registration trends using `LAG`
-- Q2 — states ranked by EVs per public charging port using `RANK`
-- Q3 — cumulative public charging port counts using `SUM` over open years (surviving-station caveat)
-- Q4 — public charging supply grouped by census division
-- Q5 — state-level Gap Score v0, component percentiles and decision gates
+All five read-only queries were run:
 
-The Q5 Top 10 were exported and inspected; leading states in the captured result are **FL 82.5**, **NJ 81.4**, **LA 79.0**, **NV 78.4**, **CO 75.7**. The screenshot is labeled `06_gap_score_top10.png` and **still needs to be attached to the PR**. The score output should be sent to Part C for comparison with Gold.
+| Query | Business question | SQL technique |
+|---|---|---|
+| Q1 | How fast are plug-in EV registrations growing in each state? | `LAG` over years |
+| Q2 | Which states have the most plug-in EVs per public port? | `RANK` |
+| Q3 | How has a state's public port count built up by opening year? | Cumulative `SUM() OVER` |
+| Q4 | How is public charging distributed by census division? | Two-level `GROUP BY` |
+| Q5 | Where should the next stations go? | `PERCENT_RANK` for each component, weighted gap score, decision gates, `RANK` under both price scenarios |
 
-**Not yet confirmed:** complete 51-state OLTP-to-Databricks reconciliation or Part C review/merge.
+Q5 on the final snapshot (`06_gap_score_top10.png`) gives the same commercial top five as the Databricks Gold mart: FL 82.7, NJ 81.4, TX 79.1, NV 79.0 and LA 76.2. It also gives the same robust top five under both price scenarios: FL, NJ, NV and LA.
 
-## Reviewer / reproducibility notes
-
-- Leave the deliberately failing SQL statements commented out by default; do not run them as part of the full `05` script.
-- Use a dedicated transaction and `ROLLBACK;` for DML demonstrations on shared Cloud SQL.
-- The `06` analytics are SELECT-only.
-- Screenshots are evidence of the reported runtime; this Markdown does not substitute for their upload.
+Q3 counts ports at stations that still exist, so it understates historical build-out (closed stations are absent from today's data).

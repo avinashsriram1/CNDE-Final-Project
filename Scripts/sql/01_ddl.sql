@@ -1,6 +1,6 @@
 -- =============================================================================
 -- 01_ddl.sql  |  EV Charging Gap Analysis  |  OLTP schema (MySQL 8.4, InnoDB, 3NF)
--- Part B1. Implements the OLTP EER diagram v3 (Docs/erd.png, 2026-12-02).
+-- Implements the OLTP EER diagram (Docs/erd.png).
 --
 -- Run in MySQL Workbench against the shared Cloud SQL instance, or the local
 -- mysql:8.4 container (CI / README reproduction). Re-runnable: drops and recreates
@@ -114,7 +114,7 @@ CREATE TABLE vehicle_fuel_type (
 
 CREATE TABLE energy_sector (
   sector_id    TINYINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  sector_code  VARCHAR(3)       NOT NULL,          -- RES (COM if PRO-07)
+  sector_code  VARCHAR(3)       NOT NULL,          -- RES residential, COM commercial
   sector_name  VARCHAR(30)      NOT NULL,
   CONSTRAINT pk_energy_sector PRIMARY KEY (sector_id),
   CONSTRAINT uq_energy_sector_code UNIQUE (sector_code)

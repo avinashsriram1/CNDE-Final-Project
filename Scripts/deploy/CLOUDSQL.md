@@ -8,8 +8,8 @@ connects to Cloud SQL.
 |---|---|
 | Instance | `cnde-ev-oltp` (us-central1, Enterprise, db-f1-micro, zonal, 10 GB SSD) |
 | Database | `ev_oltp` (real load) + `scratch_<username>` per person (experiments, DML demos) |
-| Project | Lives in Part B's GCP project (Avinash), separate from the data bucket |
-| Data | `gs://cnde-ev-raw-group3` in Part A's project (Norah); the instance reads it via its service account |
+| Project | Lives in its own GCP project, separate from the data bucket |
+| Data | `gs://cnde-ev-raw-group3` in the data project; the instance reads it via its service account |
 | Access | Public IP, authorized `/32` per person, SSL required |
 | Cost | ~$9/month prorated, from the Cloud SQL project owner's GCP trial credit |
 
@@ -25,7 +25,7 @@ bash Scripts/deploy/grant_team_access.sh grant <email1> <email2> <email3>
 ```
 
 It gives `roles/cloudsql.admin` and `roles/browser` on the project. It deliberately does
-not give `roles/owner`. Teammates already read the data bucket through Part A's grant.
+not give `roles/owner`. Teammates already read the data bucket through the bucket owner's grant.
 After this, **everyone can run every other script themselves.**
 
 **2. Anyone, once:** create the instance (it skips anything that already exists).
