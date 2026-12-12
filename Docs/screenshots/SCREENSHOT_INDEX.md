@@ -1,20 +1,34 @@
-# Part B Screenshot Index
+# Evidence screenshots
 
-The `05_` prefix indicates evidence for `Scripts/sql/05_dml_demo.sql`;
-the `06_` prefix indicates evidence for `Scripts/sql/06_analytics.sql`.
+Screenshots of the actual runs behind the reports in `Docs/`. Images of earlier runs show the counts of the snapshot loaded at that time. The final counts are in the [OLTP load report](../oltp_load_report.md) and the [lakehouse validation report](../lakehouse_validation.md).
 
-| File | Source / evidence |
+## Operational store (MySQL Workbench)
+
+| File | Shows | Report |
+|---|---|---|
+| `05_dml_validation.png` | DML baseline, cascading DELETE and post-ROLLBACK result grids | [SQL evidence](../validation_results.md) |
+| `05_constraint_validation.png` | The three rejected inserts: CHECK 3819, FOREIGN KEY 1452, UNIQUE 1062 | [SQL evidence](../validation_results.md) |
+| `05_final_row_counts.png` | Row counts unchanged and zero test rows left after the DML tests | [SQL evidence](../validation_results.md) |
+| `05_dml_baseline_combined.png`, `05_cascade_delete_verification.png`, `05_post_transaction_counts.png` | Step-by-step views of the same DML test | [SQL evidence](../validation_results.md) |
+| `06_gap_score_top10.png` | `06_analytics.sql` Q5 on the final snapshot: commercial and residential scores, ranks, gates and `robust_top5` | [SQL evidence](../validation_results.md) |
+
+The DML screenshots come from the database as loaded before the final reload (91,750 stations). The constraint behaviour they show does not depend on the snapshot.
+
+## Lakehouse (Databricks)
+
+| File | Shows | Report |
+|---|---|---|
+| `part_c_bronze_validation.png` | Bronze row-count checks passing | [Lakehouse validation](../lakehouse_validation.md) |
+| `part_c_silver_validation.png` | Silver key, null and referential-integrity checks passing | [Lakehouse validation](../lakehouse_validation.md) |
+| `part_c_bridge_reconciliation.png` | Rebuilt `station_connector` and `station_relation` match the clean CSVs (0 differences each way) | [Lakehouse validation](../lakehouse_validation.md) |
+| `part_c_gold_reconciliation.png` | Original and rebuilt Gold marts compared with `EXCEPT ALL` (0 differences each way) | [Lakehouse validation](../lakehouse_validation.md) |
+
+These four come from the baseline run, before the station and commercial-price refresh, so their row counts are the earlier ones. The same checks passed again on the final snapshot.
+
+## Dashboard (`BI/screenshots/`)
+
+| File | Shows |
 |---|---|
-| `05_dml_validation.png` | Existing DML baseline, DELETE CASCADE and post-ROLLBACK result grids |
-| `05_constraint_validation.png` | Three **original** Workbench Action Output rows: CHECK 3819, FK 1452, UNIQUE 1062 |
-| `05_final_row_counts.png` | Original read-only verification: station 91,750; station_port 93,557; station_connector 103,852; demo rows 0 |
-| `05_dml_baseline_combined.png` | Original prior baseline evidence compilation |
-| `05_cascade_delete_verification.png` | Original prior cascade evidence compilation |
-| `05_post_transaction_counts.png` | Original prior post-transaction evidence compilation |
-| `06_gap_score_top10.png` | Original Workbench screenshot of the `06_analytics.sql` Top-10 result |
-
-**Scope:** This package includes one verified 06 result screenshot, not individual
-screenshots for all five 06 analytics queries. The 06 CSV exports are separate.
-No live SQL was executed while generating these files. The constraint images
-retain the actual reported error codes; headings were added only outside the
-source screenshot areas.
+| `EV Charging Gap Dashboard - COM.png` | Dashboard with the commercial price scenario |
+| `EV Charging Gap Dashboard - RES.png` | Dashboard with the residential price scenario |
+| `tableau_cloud_live_connection.png` | Tableau Cloud live connection to `workspace.cnde_gold.state_gap_score_rebuilt` (51 rows, 30 fields) |
