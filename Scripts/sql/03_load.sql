@@ -1,6 +1,6 @@
 -- =============================================================================
 -- 03_load.sql  |  ev_stage (raw text from GCS) -> ev_oltp (typed, 3NF, keyed)
--- Part B2. Order: 01_ddl.sql (once) -> 02_staging.sql -> import script -> THIS -> 04.
+-- Order: 01_ddl.sql (once) -> 02_staging.sql -> import script -> THIS -> 04.
 --
 -- Idempotent: every insert is an upsert (INSERT ... ON DUPLICATE KEY UPDATE), so
 -- running it twice changes nothing. Upsert-only: rows that disappear from a newer
@@ -309,7 +309,7 @@ ON DUPLICATE KEY UPDATE price_cents_kwh = src.price_cents_kwh, loaded_run_id = s
 COMMIT;
 
 -- -----------------------------------------------------------------------------
--- 7. Load report: staged rows vs rows now in ev_oltp, and Part A's exclusion log.
+-- 7. Load report: staged rows vs rows now in ev_oltp, and the cleaning exclusion log.
 -- -----------------------------------------------------------------------------
 SELECT 'station_status' AS oltp_table, (SELECT COUNT(*) FROM ev_stage.stg_station_status) AS staged_rows, (SELECT COUNT(*) FROM station_status) AS oltp_rows
 UNION ALL SELECT 'access_type',          (SELECT COUNT(*) FROM ev_stage.stg_access_type),          (SELECT COUNT(*) FROM access_type)
