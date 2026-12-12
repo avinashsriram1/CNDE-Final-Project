@@ -1,4 +1,4 @@
-"""OLTP load tests against a live MySQL 8.4 (Part B2, T1-5).
+"""OLTP load tests against a live MySQL 8.4.
 
 These run in the CI job `oltp-load`, which starts a mysql:8.4 service container and sets
 DB_HOST / DB_PORT / DB_USER / DB_PASSWORD. Without DB_HOST (for example in lint-and-test

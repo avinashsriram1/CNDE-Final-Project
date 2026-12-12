@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Import one dated snapshot of Part A's clean CSVs from GCS into ev_stage on Cloud SQL.
+# Import one dated snapshot of the clean CSVs from GCS into ev_stage on Cloud SQL.
 # The import runs server-side as the instance's service account, which the bucket
 # owner granted roles/storage.objectViewer on gs://cnde-ev-raw-group3.
 #

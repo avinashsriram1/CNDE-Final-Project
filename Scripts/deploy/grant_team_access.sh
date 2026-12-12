@@ -12,7 +12,7 @@
 #   roles/cloudsql.admin        on the project: instances, authorized networks, DB users
 #   roles/browser               on the project: see it in the console project picker
 #   roles/storage.objectViewer  on BUCKET, only if BUCKET is set and lives in a project you own.
-#     The raw-data bucket is in Part A's project, so its owner grants that access separately.
+#     The raw-data bucket is in the data owner's project, so its owner grants that access separately.
 set -euo pipefail
 
 PROJECT_ID="${PROJECT_ID:-$(gcloud config get-value project 2>/dev/null || true)}"
