@@ -1,5 +1,5 @@
 -- =============================================================================
--- 05_dml_demo.sql | Part B1/B3 | DML and referential-integrity demonstration
+-- 05_dml_demo.sql | DML and referential-integrity demonstration
 -- Target: MySQL 8.4 / ev_oltp. DDL source: Scripts/sql/01_ddl.sql (2026-12-02)
 -- SAFE DEFAULT: single transaction, demo-only station_id, final ROLLBACK.
 -- NEVER execute 01_ddl.sql (it drops all loaded tables) on shared Cloud SQL.

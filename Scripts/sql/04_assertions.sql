@@ -1,5 +1,5 @@
 -- =============================================================================
--- 04_assertions.sql  |  Data-quality and integrity checks on ev_oltp (PRO-05)
+-- 04_assertions.sql  |  Data-quality and integrity checks on ev_oltp
 -- Run after 03_load.sql. Same file runs in CI against the mysql:8.4 container.
 --   severity = error : integrity rule; the script stops (SIGNAL) if any fails
 --   severity = warn  : data fact to explain in the deck, never blocks the load
@@ -72,7 +72,7 @@ SELECT 'warn', 'stations missing coordinates (share)', '< 1%',
 FROM station;
 
 INSERT INTO tmp_checks
-SELECT 'warn', 'stations with no port counts (kept, logged by Part A)', '0', COUNT(*), COUNT(*) = 0
+SELECT 'warn', 'stations with no port counts (kept, logged by cleaning)', '0', COUNT(*), COUNT(*) = 0
 FROM station s LEFT JOIN station_port p ON p.station_id = s.station_id
 WHERE p.station_id IS NULL;
 

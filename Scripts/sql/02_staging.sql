@@ -1,6 +1,6 @@
 -- =============================================================================
--- 02_staging.sql  |  Landing tables for the clean CSVs from Part A's bucket
--- Part B2. Run BEFORE every import: it empties ev_stage so imports never append twice.
+-- 02_staging.sql  |  Landing tables for the clean CSVs in the GCS bucket
+-- Run BEFORE every import: it empties ev_stage so imports never append twice.
 --
 -- Why staging: `gcloud sql import csv` loads columns by POSITION, imports the header
 -- row as data, and turns empty fields into '' (not NULL). So every column here is
@@ -62,7 +62,7 @@ CREATE TABLE stg_electricity_price    (state_code VARCHAR(255), period_month VAR
                                        sector_code VARCHAR(255),   -- CSV header: sector_id
                                        price_cents_kwh VARCHAR(255), loaded_run_id VARCHAR(255));
 
--- Governance evidence from Part A (rows each cleaning rule removed). Staging only:
+-- Governance evidence from cleaning (rows each cleaning rule removed). Staging only:
 -- it is not an ERD entity, but 03_load.sql reports it next to the load counts.
 CREATE TABLE stg_exclusion_log (table_name VARCHAR(255), rule VARCHAR(1000), rows_excluded VARCHAR(255));  -- CSV header: table
 
