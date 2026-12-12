@@ -1,4 +1,4 @@
-"""Repo hygiene checks (Part D, K2).
+"""Repo hygiene checks.
 
 These guard the rules that would hurt us most if broken on a public repo:
 required folder structure, no secrets, no raw data, no course-proprietary files.
@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-MAX_FILE_BYTES = 5 * 1024 * 1024  # "no file over a few MB in git" (DEV-04)
+MAX_FILE_BYTES = 5 * 1024 * 1024  # "no file over a few MB in git"
 
 REQUIRED_PATHS = [
     "README.md",
@@ -85,7 +85,7 @@ def test_gitignore_covers_secrets_and_data():
 
 
 def test_env_example_has_no_values_for_secrets():
-    """Keys and passwords must be blank in the committed template (GOV-02)."""
+    """Keys and passwords must be blank in the committed template."""
     secret_markers = ("KEY", "TOKEN", "PASSWORD", "SECRET")
     for line in (REPO_ROOT / "Docker" / ".env.example").read_text().splitlines():
         line = line.strip()

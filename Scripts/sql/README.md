@@ -1,6 +1,6 @@
 # OLTP SQL (MySQL 8.4)
 
-Implements the OLTP EER diagram (`Docs/erd.png`) and loads Part A's clean CSVs from
+Implements the OLTP EER diagram (`Docs/erd.png`) and loads the clean CSVs from
 `gs://cnde-ev-raw-group3/clean/<YYYY-MM-DD>/`. Tested end to end on MySQL 8 in strict
 mode with GTID enforcement (Cloud SQL's settings), using CSVs produced by
 `Scripts/common/build_clean.py`.
@@ -13,8 +13,8 @@ mode with GTID enforcement (Cloud SQL's settings), using CSVs produced by
 | `03_load.sql` | Header check, code to key mapping, typed upserts, load report | After the import |
 | `04_assertions.sql` | Integrity (error) and data-quality (warn) checks | After 03; also in CI |
 | `05_dml_demo.sql` | Transactional INSERT/UPDATE/UPSERT/DELETE CASCADE, ROLLBACK, opt-in constraint-error demos | After the load; demo transaction rolls back; only enable deliberate failures with team approval |
-| `06_analytics.sql` | Read-only Q1–Q5: LAG, RANK, cumulative SUM, PERCENT_RANK, GROUP BY and Gap Score v0 | On populated `ev_oltp`; export Top 10 for Part C reconciliation |
-| `07_reconciliation.sql` | Per-state counts for Part C's reconciliation (read-only) | Any time after 03; also in CI |
+| `06_analytics.sql` | Read-only Q1–Q5: LAG, RANK, cumulative SUM, PERCENT_RANK, GROUP BY and gap score | On populated `ev_oltp`; Q5 cross-checks the Gold mart |
+| `07_reconciliation.sql` | Per-state counts for the OLTP-to-Gold reconciliation (read-only) | Any time after 03; also in CI |
 | `../load/load_local.sh` | 01 → 02 → `LOAD DATA LOCAL` (same settings as the Cloud SQL import) → 03 → 04 on a CSV folder | Local `mysql:8.4` and CI, never Cloud SQL |
 
 ## Load the shared Cloud SQL database
@@ -29,7 +29,7 @@ mode with GTID enforcement (Cloud SQL's settings), using CSVs produced by
 4. Workbench: run `04_assertions.sql`. Error rows must all be `PASS`; warn rows are facts
    to explain in the deck.
 5. Workbench: run `07_reconciliation.sql` and export the grid to
-   `Docs/reconciliation_oltp_<snapshot>.csv` for Part C; run `06_analytics.sql` Q5 for the
+   `Docs/reconciliation_oltp_<snapshot>.csv` for the Databricks reconciliation; run `06_analytics.sql` Q5 for the
    OLTP cross-check of the gap score (COM main, RES check).
 
 Current load: snapshot **2026-12-06** (see `Docs/oltp_load_report.md`).
@@ -38,7 +38,7 @@ Current load: snapshot **2026-12-06** (see `Docs/oltp_load_report.md`).
 a code has no lookup row, or the import was skipped. In Workbench, run `ROLLBACK;` after a
 failure. Re-running 02 → import → 03 changes nothing (idempotent upserts; ids stay stable).
 
-Part B execution evidence is documented in [`Docs/validation_results.md`](../../Docs/validation_results.md). The three deliberate constraint violations in `05_dml_demo.sql` must remain commented out in the standard script; enable one INSERT at a time only with team approval.
+DML and analytics execution evidence is documented in [`Docs/validation_results.md`](../../Docs/validation_results.md). The three deliberate constraint violations in `05_dml_demo.sql` must remain commented out in the standard script; enable one INSERT at a time only with team approval.
 
 ## Design notes
 
