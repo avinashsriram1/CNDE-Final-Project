@@ -1,4 +1,4 @@
-"""Cleaning rules shared by Part B (PostgreSQL) and Part C (Databricks Silver).
+"""Cleaning rules shared by the MySQL OLTP load and the Databricks Silver layer.
 
 Each function takes raw data and returns clean DataFrames that match the OLTP EER diagram.
 Raw inputs are never modified. Every row that is removed is counted in the ExclusionLog.
