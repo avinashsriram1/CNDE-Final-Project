@@ -4,6 +4,11 @@
 
 Cloud-Native Data Engineering (ADSP 31011), final project, Group 3: Norah Alshahrani, Avinash Sriram, Marwa Alsleebi, Zhehao (Jack) Zhang.
 
+
+
+**Briefing video:** [Watch the final presentation](https://drive.google.com/file/d/1sx6wICua8FAMtuUpf_BqDYgQPAvEV3Yu/view?usp=drive_link)
+
+
 [Summary](#1-executive-summary) · [Problem](#2-business-problem-and-stakeholders) · [Architecture](#3-architecture) · [Data quality](#4-data-acquisition-profiling-hygiene-and-governance) · [Modeling](#5-architectural-modeling-oltp-and-lakehouse) · [Gap score](#6-gap-score-method) · [Results](#7-results-and-recommendations) · [Dashboard](#8-interactive-dashboard) · [DevOps](#9-devops-testing-and-deployment) · [Reproduce](#10-how-to-reproduce) · [Limitations](#11-limitations-and-next-steps) · [Repository](#12-repository-guide)
 
 ---
@@ -357,7 +362,8 @@ The fixtures are a small cut of the real snapshot: every state, price and regist
 | Marwa Alsleebi | Reproduction and delivery: local MySQL load path, CI load job and fixtures, reconciliation query, Tableau dashboard |
 | Zhehao (Jack) Zhang | Lakehouse and analytics: DML and analytics SQL validation, Databricks Bronze, Silver and Gold, gap-score mart, cross-store reconciliation |
 
-**Briefing video:** [`Video/link.md`](Video/link.md).
+**Briefing video:** [Watch the final presentation](https://drive.google.com/file/d/1sx6wICua8FAMtuUpf_BqDYgQPAvEV3Yu/view?usp=drive_link)
+
 
 **AI disclosure:** we used Claude and ChatGPT as coding and writing assistants. What each tool helped with, and how we verified it, is logged in [`AI_USAGE.md`](AI_USAGE.md). The team is responsible for everything submitted.
 
